@@ -1,0 +1,63 @@
+manifestVersion: 2.0
+id: needle-droppedneedle
+storage:
+  dataRoot: data
+folderAccess:
+  - id: umbrel-downloads
+    name: Downloads
+    note: Select the same Downloads folder used by slskd. Completed files appear at /data/soulseek/complete.
+    mounts:
+      - service: server
+        targetPath: /data
+        readOnly: false
+  - id: music-library
+    name: Music library
+    note: Optional existing music folder, available at /music. DroppedNeedle can write here when imports or library management are enabled.
+    mounts:
+      - service: server
+        targetPath: /music
+        readOnly: false
+environment:
+  - name: TZ
+    services: [server]
+    default: Etc/UTC
+    note: Time zone for scheduled scans, for example Europe/Brussels.
+  - name: SLSKD_DOWNLOADS_PATH
+    services: [server]
+    default: /data/soulseek/complete
+    note: Completed slskd downloads as seen inside DroppedNeedle. Must match slskd's completed folder.
+category: media
+name: DroppedNeedle
+version: "3.3.0"
+tagline: Request, discover, and play your music
+description: >-
+  Connect a running slskd in Settings > Download Client using its internal URL
+  and API key. Existing Mathieu slskd users can use
+  http://mathieu-slskd_server_1:5030. For a fresh installation, install slskd
+  from this store first and use http://needle-slskd_server_1:5030.
+
+
+  Create your administrator account on first launch. The default Downloads
+  folder appears at /data, with slskd completions at /data/soulseek/complete.
+  Use /data/music for a new library, or choose an existing Music library folder
+  in Umbrel app settings and use /music inside DroppedNeedle.
+
+
+  Search MusicBrainz, request music through your own download client, verify
+  and file completed downloads, discover albums, and play your library.
+  slskd is a separate optional app so an existing installation can be reused.
+releaseNotes: ""
+developer: DroppedNeedle
+website: https://droppedneedle.com
+dependencies: []
+permissions:
+  - STORAGE_DOWNLOADS
+repo: https://github.com/DroppedNeedle/DroppedNeedle
+support: https://github.com/DroppedNeedle/DroppedNeedle/issues
+port: 8688
+gallery: []
+icon: https://raw.githubusercontent.com/DroppedNeedle/DroppedNeedle/v3.3.0/Images/logo_icon.png
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+submitter: Needle Apps maintainers

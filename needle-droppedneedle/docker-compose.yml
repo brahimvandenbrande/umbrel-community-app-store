@@ -1,0 +1,29 @@
+services:
+  app_proxy:
+    environment:
+      APP_HOST: needle-droppedneedle_server_1
+      APP_PORT: 8688
+
+  server:
+    image: droppedneedle/droppedneedle:v3.3.0@sha256:736a474de46a824599107554915c883b3692c144dcd36288dba26f167180ac6f
+    init: true
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      UMASK: "027"
+      PORT: "8688"
+      BIND_HOST: 0.0.0.0
+      TZ: Etc/UTC
+      SLSKD_DOWNLOADS_PATH: /data/soulseek/complete
+    volumes:
+      - ${APP_DATA_DIR}/data/config:/app/config
+      - ${APP_DATA_DIR}/data/cache:/app/cache
+      - ${APP_DATA_DIR}/data/plugins:/app/plugins
+      - ${APP_DATA_DIR}/data/imports:/app/imports
+      - ${UMBREL_ROOT}/data/storage/downloads:/data
+    restart: on-failure
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

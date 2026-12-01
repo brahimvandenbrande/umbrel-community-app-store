@@ -1,0 +1,56 @@
+manifestVersion: 2.0
+id: needle-slskd
+storage:
+  dataRoot: data
+folderAccess:
+  - id: umbrel-downloads
+    name: Downloads
+    note: Completed files appear at /downloads/soulseek/complete. Use the same folder in DroppedNeedle.
+    mounts:
+      - service: server
+        targetPath: /downloads
+        readOnly: false
+  - id: shared-music
+    name: Shared music
+    note: Optional music folder, mounted read-only at /shares. Configure the folders to share in slskd's web UI.
+    mounts:
+      - service: server
+        targetPath: /shares
+        readOnly: true
+category: media
+name: slskd
+version: "0.26.2"
+tagline: A Soulseek client for your server
+description: >-
+  This package uses the original slskd Docker image. On first launch, sign in
+  with slskd / slskd and change the web password in Options. Remote
+  configuration is enabled so you can set your Soulseek account, shared
+  folders, and API keys in the browser. Soulseek credentials are separate
+  from the web login.
+
+
+  Select a Shared music folder in Umbrel app settings, then add /shares to
+  shares.directories in slskd. No music is shared automatically. Completed
+  downloads are stored at /downloads/soulseek/complete. Configure a dedicated
+  API key for DroppedNeedle and connect it to http://needle-slskd_server_1:5030.
+
+
+  This app uses TCP port 50300 for incoming Soulseek connections. Another
+  slskd package using that port must be stopped before installing this one.
+  Migration from an existing package requires copying its saved data and
+  Umbrel settings while both apps are stopped; it is not automatic.
+releaseNotes: ""
+developer: slskd
+website: https://github.com/slskd/slskd
+dependencies: []
+permissions:
+  - STORAGE_DOWNLOADS
+repo: https://github.com/slskd/slskd
+support: https://github.com/slskd/slskd/issues
+port: 5032
+gallery: []
+icon: https://raw.githubusercontent.com/slskd/slskd/0.26.2/etc/icon.svg
+path: ""
+defaultUsername: slskd
+defaultPassword: slskd
+submitter: Needle Apps maintainers
