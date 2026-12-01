@@ -1,0 +1,48 @@
+# DroppedNeedle with record labels
+
+This image overlays our patched server on the exact upstream image in
+`release.json`. The patch retains DroppedNeedle's AGPL-3.0-or-later licence.
+Upstream source: https://github.com/DroppedNeedle/DroppedNeedle/tree/v3.3.0.
+The corresponding patch and build instructions are public in this directory.
+
+OpenSubsonic albums expose `recordLabels: [{"name": "Label"}]` from the exact
+selected release's stored MusicBrainz snapshot. Multiple labels remain separate.
+Missing labels produce an empty array. The patch does not change the database,
+fetch metadata while browsing, write tags, or infer labels from folders.
+
+The manual **Publish DroppedNeedle labels image** workflow builds on native
+ARM64 and AMD64 runners with Rust 1.100.0 on Debian Bookworm. It checks that
+the patch applies, runs the label extraction and serialization tests and the
+upstream version comparison tests, and builds the server. Each resulting image
+must pass its startup health check before publication. The final image index
+is published only after both architectures succeed.
+
+`COMMIT_TAG` uses `v3.3.0+needle.labels.1`: build metadata identifies our patch
+without marking 3.3.0 as a prerelease. Upstream's version checker ignores build
+metadata, so it still reports a future upstream release correctly. Docker tags
+cannot contain `+`; the registry tag and Umbrel package use `3.3.0-labels.1`.
+
+## Updating
+
+1. Back up the installed app's `config` and `cache` directories. The database
+   lives in `cache`. Retain the previous image digest and package files.
+2. Update the upstream version, exact source commit, upstream multi-platform
+   image digest, patch name, and patch revision in `release.json`. Use a new
+   registry tag and Umbrel version for every published revision.
+3. Rebase the patch onto that exact source and review upstream's database and
+   API changes. Keep the labels tests. Update the source link above.
+4. Commit and push the build sources, then run the image workflow. A failed
+   patch, test, build, or startup check blocks publication of the final tag.
+5. Ensure the GHCR package is public. Verify an anonymous pull and confirm
+   that the published image index contains both supported architectures.
+6. Pin `needle-droppedneedle/docker-compose.yml` to the new tag **and image
+   index digest**, and update `version` and `releaseNotes` in `umbrel-app.yml`.
+   Run `python3 build/droppedneedle/check-package.py` with PyYAML installed.
+   Commit and push the package update, then install it through Umbrel.
+7. Check label browsing, album details and playback after updating. A rollback
+   across upstream database changes may require restoring the matching backup.
+
+For a local native build, use the Dockerfile with `UPSTREAM_IMAGE`,
+`UPSTREAM_COMMIT`, `PATCH` and `COMMIT_TAG` build arguments from `release.json`,
+and `VCS_REF` set to the app-store source commit. The image retains upstream's
+entrypoint, web UI, health check, and persistent-data locations.
