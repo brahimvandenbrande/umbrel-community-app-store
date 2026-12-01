@@ -62,8 +62,12 @@ state. Back them up separately. A database backup does not back up your music.
 When a library and downloads live on different filesystems, imports copy files
 instead of performing a fast move.
 
-Both apps keep Umbrel login protection enabled. Companion music clients may
-need app-specific gateway configuration; that has not been verified yet.
+Both apps keep Umbrel login protection enabled for their web interfaces.
+DroppedNeedle allows `/subsonic/rest/*` through the Umbrel login proxy so music
+clients can authenticate using DroppedNeedle app passwords. Enable OpenSubsonic
+under Settings > Connect Apps, then create a per-device app password under
+Profile > Connect Apps. The exception does not open a public port; use your
+private network address and keep remote access behind your VPN.
 
 See [MIGRATION.md](MIGRATION.md) for the existing-system migration checklist.
 Matching Picard and DroppedNeedle naming scripts are in [naming/](naming/).

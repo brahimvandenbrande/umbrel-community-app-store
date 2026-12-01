@@ -3,6 +3,8 @@ services:
     environment:
       APP_HOST: needle-droppedneedle_server_1
       APP_PORT: 8688
+      # Music clients authenticate with DroppedNeedle app passwords.
+      PROXY_AUTH_WHITELIST: /subsonic/rest/*
 
   server:
     image: droppedneedle/droppedneedle:v3.3.0@sha256:736a474de46a824599107554915c883b3692c144dcd36288dba26f167180ac6f
