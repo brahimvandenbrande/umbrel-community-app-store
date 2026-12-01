@@ -1,0 +1,9 @@
+$set(_fn_albumartist,$rreplace($if2(%albumartist%,%artist%,Unknown Artist),\\s*/\\s*, & ))
+$set(_fn_trackartist,$rreplace($if2(%artist%,%albumartist%,Unknown Artist),\\s*/\\s*, & ))
+$set(_fn_catalog,$trim($join(%catalognumber%, + )))
+$if($or($eq($lower(%_fn_catalog%),none),$eq($lower(%_fn_catalog%),[none]),$eq($lower(%_fn_catalog%),unknown),$eq($lower(%_fn_catalog%),[unknown]),$eq($lower(%_fn_catalog%),n/a)),$set(_fn_catalog,))
+$set(_fn_label,$rreplace($join(%label%, + ),\\s*/\\s*, & ))
+$set(_fn_year,$year($if2(%date%,%originaldate%)))
+%_fn_albumartist%/
+$if(%_fn_catalog%,[%_fn_catalog%] ,)%_fn_albumartist% - $if2(%album%,Unknown Album)$if(%_fn_label%, [%_fn_label%],)$if(%_fn_year%, [%_fn_year%],)/
+$if($gt(%totaldiscs%,1),CD$num(%discnumber%,2) - ,)$num(%tracknumber%,2) - %_fn_trackartist% - $if2(%title%,Unknown Title)

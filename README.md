@@ -4,8 +4,9 @@ Umbrel packages for [DroppedNeedle](https://droppedneedle.com) and
 [slskd](https://github.com/slskd/slskd), using their original upstream Docker
 images. Supports umbrelOS 2.0+, ARM64, and AMD64.
 
-These are community packages. Static packaging and registry checks pass;
-runtime migration and end-to-end verification are still pending.
+These are community packages under testing. Both apps install on ARM64 Umbrel.
+slskd state migration and API connectivity have been verified. DroppedNeedle's
+administrator setup and complete import workflow still need verification.
 
 ## Add the store
 
@@ -65,6 +66,7 @@ Both apps keep Umbrel login protection enabled. Companion music clients may
 need app-specific gateway configuration; that has not been verified yet.
 
 See [MIGRATION.md](MIGRATION.md) for the existing-system migration checklist.
+Matching Picard and DroppedNeedle naming scripts are in [naming/](naming/).
 
 ## Verification
 
@@ -72,8 +74,13 @@ See [MIGRATION.md](MIGRATION.md) for the existing-system migration checklist.
   requirement for a submission URL. This community store omits that optional
   runtime field because there is no official-store pull request.
 - Pinned images publish both `linux/arm64` and `linux/amd64`.
-- Runtime install, browser onboarding, slskd migration, restart persistence,
-  and a complete DroppedNeedle import still need verification on Umbrel.
+- Both packages installed through umbrelOS 2.0.1 on ARM64.
+- slskd's configuration and saved databases were copied while stopped and
+  compared by checksum; the migrated app connected and restored its shares.
+- The existing Soularr integration was reconnected through the slskd API.
+- DroppedNeedle opens through Umbrel to its first-admin setup screen.
+- DroppedNeedle administrator onboarding, scanning, naming previews, and a
+  complete import remain unverified. AMD64 runtime testing is also pending.
 
 Upstream releases are pinned by tag and multi-platform image digest. Package
 updates require a deliberate version and digest change.
