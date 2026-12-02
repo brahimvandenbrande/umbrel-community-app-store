@@ -37,7 +37,9 @@ cannot contain `+`; the registry tag and Umbrel package use `3.3.0-labels.1`.
    that the published image index contains both supported architectures.
 6. Pin `needle-droppedneedle/docker-compose.yml` to the new tag **and image
    index digest**, and update `version` and `releaseNotes` in `umbrel-app.yml`.
-   Run `python3 build/droppedneedle/check-package.py` with PyYAML installed.
+   Run `python3 build/droppedneedle/check-package.py --registry` with PyYAML
+   installed. This also verifies anonymous registry access, both architectures,
+   and the patched image's source and version metadata.
    Commit and push the package update, then install it through Umbrel.
 7. Check label browsing, album details and playback after updating. A rollback
    across upstream database changes may require restoring the matching backup.

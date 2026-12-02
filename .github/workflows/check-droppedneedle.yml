@@ -1,0 +1,26 @@
+name: Check DroppedNeedle package
+on:
+  push:
+    paths:
+      - needle-droppedneedle/**
+      - build/droppedneedle/**
+      - .github/workflows/check-droppedneedle.yml
+      - .github/workflows/droppedneedle-image.yml
+  pull_request:
+    paths:
+      - needle-droppedneedle/**
+      - build/droppedneedle/**
+      - .github/workflows/check-droppedneedle.yml
+      - .github/workflows/droppedneedle-image.yml
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install PyYAML==6.0.3
+      - run: python build/droppedneedle/check-package.py --registry

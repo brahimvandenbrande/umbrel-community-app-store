@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 import re
+import sys
+from urllib.request import Request, urlopen
 
 import yaml
 
@@ -47,3 +49,51 @@ require(
 )
 require(bool(manifest.get("releaseNotes")), "Describe the patched package update in releaseNotes")
 print(f'Package uses pinned labels image: {compose["services"]["server"]["image"]}')
+
+if "--registry" in sys.argv:
+    # Umbrel must be able to pull without registry credentials on either CPU.
+    repository = release["image"].removeprefix("ghcr.io/")
+    with urlopen(f"https://ghcr.io/token?service=ghcr.io&scope=repository:{repository}:pull", timeout=30) as response:
+        token = json.load(response)["token"]
+
+    def registry(path):
+        request = Request(
+            f"https://ghcr.io/v2/{repository}/{path}",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": ", ".join([
+                    "application/vnd.oci.image.index.v1+json",
+                    "application/vnd.docker.distribution.manifest.list.v2+json",
+                    "application/vnd.oci.image.manifest.v1+json",
+                    "application/vnd.docker.distribution.manifest.v2+json",
+                ]),
+            },
+        )
+        with urlopen(request, timeout=30) as response:
+            return json.load(response), response.headers.get("Docker-Content-Digest")
+
+    index, digest = registry(f"manifests/{tag}")
+    pinned = compose["services"]["server"]["image"].split("@", 1)[1]
+    require(digest == pinned, "The published registry tag no longer matches the package digest")
+    platforms = {
+        entry["platform"]["architecture"]: entry["digest"]
+        for entry in index.get("manifests", [])
+        if entry.get("platform", {}).get("os") == "linux"
+    }
+    require(set(platforms) == {"arm64", "amd64"}, "Publish both ARM64 and AMD64 before updating the package")
+    for arch, image_digest in platforms.items():
+        image, _ = registry(f"manifests/{image_digest}")
+        config, _ = registry(f'blobs/{image["config"]["digest"]}')
+        require(config["architecture"] == arch, f"Wrong binary image architecture for {arch}")
+        labels = config["config"].get("Labels", {})
+        require(
+            labels.get("org.opencontainers.image.source")
+            == "https://github.com/brahimvandenbrande/umbrel-community-app-store",
+            f"Image {arch} was not built from our public patch source",
+        )
+        require(
+            labels.get("org.opencontainers.image.version") == release["commit_tag"]
+            and f'COMMIT_TAG={release["commit_tag"]}' in config["config"].get("Env", []),
+            f"Patched version metadata is missing or incorrect for {arch}",
+        )
+    print("Anonymous registry access, both architectures, source and version metadata verified")

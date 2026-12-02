@@ -1,8 +1,9 @@
 # Needle Apps for Umbrel
 
 Umbrel packages for [DroppedNeedle](https://droppedneedle.com) and
-[slskd](https://github.com/slskd/slskd), using their original upstream Docker
-images. Supports umbrelOS 2.0+, ARM64, and AMD64.
+[slskd](https://github.com/slskd/slskd). DroppedNeedle uses our image with the
+record-labels patch; slskd uses its upstream image. Supports umbrelOS 2.0+,
+ARM64, and AMD64.
 
 These are community packages under testing. Both apps install on ARM64 Umbrel.
 slskd state migration and API connectivity have been verified. DroppedNeedle's
@@ -83,8 +84,19 @@ Matching Picard and DroppedNeedle naming scripts are in [naming/](naming/).
   compared by checksum; the migrated app connected and restored its shares.
 - The existing Soularr integration was reconnected through the slskd API.
 - DroppedNeedle opens through Umbrel to its first-admin setup screen.
+- The patched DroppedNeedle images pass the three labels tests, two version
+  comparison tests, and a container startup health check on ARM64 and AMD64.
 - DroppedNeedle administrator onboarding, scanning, naming previews, and a
-  complete import remain unverified. AMD64 runtime testing is also pending.
+  complete import remain unverified for this package revision. Testing on
+  AMD64 Umbrel hardware is also pending.
 
-Upstream releases are pinned by tag and multi-platform image digest. Package
-updates require a deliberate version and digest change.
+Images are pinned by tag and multi-platform image digest. Package updates
+require a deliberate version and digest change. DroppedNeedle updates must
+use our patched image so Needle Player retains record-label browsing. CI
+rejects a package that switches back to the unpatched upstream image or
+disagrees with the pinned build release.
+
+See [the image build instructions](build/droppedneedle/README.md) for the
+public patch source, native builds, checks, and upgrade procedure. The custom
+image uses build metadata in its displayed version (`v3.3.0+needle.labels.1`)
+so the upstream update checker does not mistake it for a prerelease.
