@@ -10,6 +10,12 @@ selected release's stored MusicBrainz snapshot. Multiple labels remain separate.
 Missing labels produce an empty array. The patch does not change the database,
 fetch metadata while browsing, write tags, or infer labels from folders.
 
+Revision 2 also fixes WAV organization: naming reads the profile's planned
+metadata before unsupported tag writes are removed. WAV files keep their tags
+and receive filenames from their matched artist, album and track number. The
+build checks two distinct WAV tracks against their FLAC counterparts and
+verifies that WAV tag writes remain empty.
+
 The manual **Publish DroppedNeedle labels image** workflow builds on native
 ARM64 and AMD64 runners with Rust 1.100.0 on Debian Bookworm. It checks that
 the patch applies, runs the label extraction and serialization tests and the
@@ -17,10 +23,10 @@ upstream version comparison tests, and builds the server. Each resulting image
 must pass its startup health check before publication. The final image index
 is published only after both architectures succeed.
 
-`COMMIT_TAG` uses `v3.3.0+needle.labels.1`: build metadata identifies our patch
+`COMMIT_TAG` uses `v3.3.0+needle.labels.2`: build metadata identifies our patch
 without marking 3.3.0 as a prerelease. Upstream's version checker ignores build
 metadata, so it still reports a future upstream release correctly. Docker tags
-cannot contain `+`; the registry tag and Umbrel package use `3.3.0-labels.1`.
+cannot contain `+`; the registry tag and Umbrel package use `3.3.0-labels.2`.
 
 ## Updating
 

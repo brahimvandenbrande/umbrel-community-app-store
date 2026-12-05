@@ -1,0 +1,154 @@
+diff --git a/docs/library-management.md b/docs/library-management.md
+index 3e14fbb..92dca2e 100644
+--- a/docs/library-management.md
++++ b/docs/library-management.md
+@@ -80,6 +80,11 @@ A profile's path settings can change these (keep non-ASCII letters or not, space
+ 
+ A profile has a naming script for albums of one disc, and can have another for albums of several discs.
+ 
++WAV files use the profile's planned metadata for naming, including the matched
++track number and artist. Their embedded tags remain unchanged because WAV tag
++writing is unsupported. Formats that support tags are named from the tags the
++file will actually hold.
++
+ ### Values
+ 
+ Every tag the file will have is a value under its field name (see [Profiles and fields](#profiles-and-fields)): `title`, `album`, `artist`, `artists`, `artist_sort`, `album_artist`, `album_artists`, `album_artist_sort`, `track_number`, `total_tracks`, `disc_number`, `total_discs`, `disc_subtitle`, `date`, `original_date`, `release_status`, `release_country`, `release_type`, `compilation`, `asin`, `media`, `label`, `catalog_number`, `barcode`, `isrc`, the `musicbrainz_..._id` fields, and in Library Management also `genre` and the credit fields (`composer`, `conductor` and the rest) when the profile writes them. A tag with one value is text, a tag with several is a list, which reads as its values joined by `; `. Tag values are text: `total_discs` is `"1"`, not `1`.
+diff --git a/server/library/src/management/planner.rs b/server/library/src/management/planner.rs
+index 9f6988c..9a5704b 100644
+--- a/server/library/src/management/planner.rs
++++ b/server/library/src/management/planner.rs
+@@ -766,7 +766,7 @@ fn plan_file(
+     {
+         return Err(reasons::disambiguation_unavailable());
+     }
+-    let destination = destination(ctx, release, track, release_track, &tag_plan.desired)?;
++    let destination = destination(ctx, release, track, release_track, &tag_plan.naming)?;
+     let (dest_root, dest_rel) =
+         destination.unwrap_or_else(|| (track.root_id.clone(), track.relative_path.clone()));
+     let moves = dest_root != track.root_id || dest_rel != track.relative_path;
+diff --git a/server/library/src/management/profile.rs b/server/library/src/management/profile.rs
+index 86ef1d8..3248da4 100644
+--- a/server/library/src/management/profile.rs
++++ b/server/library/src/management/profile.rs
+@@ -530,8 +530,10 @@ fn custom_target_warnings(program: &[Statement], script_name: &str, warnings: &m
+ pub struct TagPlan {
+     /// What to write: changed fields only.
+     pub updates: TagUpdates,
+-    /// Every tag field after the plan, for display and naming.
++    /// Every tag field after the plan, for display and writing.
+     pub desired: BTreeMap<String, Vec<String>>,
++    /// Naming metadata, including planned fields a read-only container cannot store.
++    pub naming: BTreeMap<String, Vec<String>>,
+     pub mutations: Vec<FieldMutation>,
+     pub warnings: Vec<String>,
+     /// Native items outside the managed fields a scrub removes, with the
+@@ -928,6 +930,7 @@ pub fn plan_tags(
+             scrubbed.push((key.clone(), values.clone()));
+         }
+     }
++    let naming = (!writable).then(|| desired.clone());
+     if !writable && !updates.is_empty() {
+         warnings.push(format!(
+             "Tags cannot be written to {} files, so only the file's path is managed.",
+@@ -948,9 +951,11 @@ pub fn plan_tags(
+             }
+         }
+     }
++    let naming = naming.unwrap_or_else(|| desired.clone());
+     Ok(TagPlan {
+         updates,
+         desired,
++        naming,
+         mutations,
+         warnings,
+         scrubbed,
+@@ -1566,6 +1571,88 @@ mod tests {
+         PathCompatibilitySettings, RelationshipType,
+     };
+ 
++    #[test]
++    fn wav_naming_uses_matched_metadata_without_writing_tags() {
++        use crate::matching::model::{CreditedArtist, ReleaseMedium};
++
++        let settings = settings::initial_settings();
++        let pinned = pin(&settings, settings::PICARD_ORGANIZER_PROFILE_ID, None).expect("pinned");
++        let artist = CreditedArtist {
++            name: "Claudio PRC".to_owned(),
++            ..CreditedArtist::default()
++        };
++        let release = Release {
++            title: "Clear Depths E.P.".to_owned(),
++            artists: vec![artist.clone()],
++            date: Some("2011".to_owned()),
++            labels: vec!["Prologue".to_owned()],
++            catalog_numbers: vec!["PRG008".to_owned()],
++            media: vec![ReleaseMedium {
++                position: 1,
++                track_count: 2,
++                ..ReleaseMedium::default()
++            }],
++            ..Release::default()
++        };
++        let empty: TagDocument = serde_json::from_value(serde_json::json!({
++            "managed": {}, "custom": {}
++        }))
++        .expect("document");
++        let source = "{albumartist}/[{catalog_number}] {album} [{label}] [{year}]/{track:02d} - {artist} - {title}.{ext}";
++        for (position, title) in [(1, "Clear Depths (Reshape)"), (2, "Clear Depths (Variation)")] {
++            let track = ReleaseTrack {
++                title: title.to_owned(),
++                artists: vec![artist.clone()],
++                disc: 1,
++                position,
++                ..ReleaseTrack::default()
++            };
++            let render = |format, writable| {
++                let plan = plan_tags(
++                    &pinned,
++                    &CompiledScripts::new(&pinned),
++                    &FileInput {
++                        release: &release,
++                        track: &track,
++                        doc: &empty,
++                        format,
++                        id3v23: false,
++                        writable,
++                        overrides: &Overrides::default(),
++                        extras: &AlbumExtras::default(),
++                        track_id: "track",
++                        lyrics: &LyricsAnswer::Off,
++                    },
++                )
++                .expect("planned");
++                if !writable {
++                    assert!(plan.updates.is_empty());
++                    assert!(plan.mutations.is_empty());
++                    assert!(plan.desired.is_empty(), "WAV tags remain empty");
++                } else {
++                    assert_eq!(plan.naming, plan.desired);
++                }
++                let facts = NamingFacts {
++                    extension: format,
++                    ..naming_facts("")
++                };
++                script::render_path(
++                    source,
++                    &naming_variables(&plan.naming, &facts),
++                    &PathCompatibilitySettings::default(),
++                    "/music",
++                )
++                .expect("rendered")
++            };
++            let wav = render("wav", false);
++            assert_eq!(wav, render("flac", true).replace(".flac", ".wav"));
++            assert_eq!(
++                wav,
++                format!("Claudio PRC/[PRG008] Clear Depths E.P. [Prologue] [2011]/{position:02} - Claudio PRC - {title}.wav")
++            );
++        }
++    }
++
+     /// Naming facts for a file with nothing known about it but its
+     /// primary album artist.
+     fn naming_facts(primary_album_artist: &str) -> NamingFacts<'static> {
