@@ -28,7 +28,7 @@ environment:
     note: Completed slskd downloads as seen inside DroppedNeedle. Must match slskd's completed folder.
 category: media
 name: DroppedNeedle
-version: "3.3.0-labels.1"
+version: "3.3.0-labels.2"
 tagline: Request, discover, and play your music
 description: >-
   Connect a running slskd in Settings > Download Client using its internal URL
@@ -47,12 +47,12 @@ description: >-
   and file completed downloads, discover albums, and play your library.
   slskd is a separate optional app so an existing installation can be reused.
 releaseNotes: >-
-  Use the Needle Apps image with record-label support for OpenSubsonic clients.
-  This keeps Needle Player's label browsing available when updating through
-  Umbrel. The server remains on DroppedNeedle 3.3.0 and adds no database changes.
-  The displayed version uses build metadata to avoid a false update notice for
-  the same upstream release. ARM64 and AMD64 images are built and tested from
-  the pinned upstream source and labels patch.
+  Fix organization previews for WAV files that have matched MusicBrainz metadata
+  but no embedded track tags. Filenames now use the planned artist, album and
+  track number while WAV tags remain unchanged. The existing record-label
+  support for OpenSubsonic clients is retained. The server remains on
+  DroppedNeedle 3.3.0 with no database changes. ARM64 and AMD64 builds run the
+  WAV naming regression, label and version tests and a startup health check.
 developer: DroppedNeedle
 website: https://droppedneedle.com
 dependencies: []

@@ -31,5 +31,9 @@ metadata first. Do not globally replace underscores, since they can be genuine
 parts of names.
 
 Picard's editor verified the single-disc and multi-disc compilation previews.
-The DroppedNeedle translation still needs validation with its script-preview API
-before it is applied to a library.
+DroppedNeedle's saved preview uses the same script for both disc layouts.
+Review actual paths, warnings and collisions before applying a preview.
+
+WAV naming requires the WAV planning fix in our `3.3.0-labels.2` image. It lets
+the script read matched metadata without writing WAV tags. An empty track
+number remains an error; the script never invents a number or substitutes `00`.
