@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh notification policy on the installed slskd UI
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/slskd-ui/sync-ui.py
+TimeoutStartSec=45
+UMask=0022
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_UNIX

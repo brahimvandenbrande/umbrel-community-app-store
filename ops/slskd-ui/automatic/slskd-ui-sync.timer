@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep slskd notification UI matched to container updates
+
+[Timer]
+OnBootSec=5s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
