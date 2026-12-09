@@ -98,5 +98,5 @@ disagrees with the pinned build release.
 
 See [the image build instructions](build/droppedneedle/README.md) for the
 public patch source, native builds, checks, and upgrade procedure. The custom
-image uses build metadata in its displayed version (`v3.3.0+needle.labels.1`)
+image uses build metadata in its displayed version (`v3.4.0+needle.labels.1`)
 so the upstream update checker does not mistake it for a prerelease.

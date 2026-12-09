@@ -28,7 +28,7 @@ environment:
     note: Completed slskd downloads as seen inside DroppedNeedle. Must match slskd's completed folder.
 category: media
 name: DroppedNeedle
-version: "3.3.0-labels.2"
+version: "3.4.0-labels.1"
 tagline: Request, discover, and play your music
 description: >-
   Connect a running slskd in Settings > Download Client using its internal URL
@@ -47,12 +47,13 @@ description: >-
   and file completed downloads, discover albums, and play your library.
   slskd is a separate optional app so an existing installation can be reused.
 releaseNotes: >-
-  Fix organization previews for WAV files that have matched MusicBrainz metadata
-  but no embedded track tags. Filenames now use the planned artist, album and
-  track number while WAV tags remain unchanged. The existing record-label
-  support for OpenSubsonic clients is retained. The server remains on
-  DroppedNeedle 3.3.0 with no database changes. ARM64 and AMD64 builds run the
-  WAV naming regression, label and version tests and a startup health check.
+  Upgrade to DroppedNeedle 3.4.0 with the rebuilt Library Management workspace,
+  keyless album information, playlist folders, smart playlists, share links and
+  download reliability fixes. Retains record-label browsing for OpenSubsonic
+  clients and the WAV filename fix. This release migrates the database from
+  schema 189 to 202 and takes a pre-upgrade backup. Downgrading requires
+  restoring the matching backup. Last.fm now provides scrobbling only. ARM64
+  and AMD64 builds run label, WAV naming and version tests plus a startup check.
 developer: DroppedNeedle
 website: https://droppedneedle.com
 dependencies: []
