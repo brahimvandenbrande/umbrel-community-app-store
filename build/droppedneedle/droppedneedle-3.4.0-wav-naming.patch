@@ -25,7 +25,7 @@ index 5ca09e9..82aea7a 100644
          destination.unwrap_or_else(|| (track.root_id.clone(), track.relative_path.clone()));
      let moves = dest_root != track.root_id || dest_rel != track.relative_path;
 diff --git a/server/library/src/management/profile.rs b/server/library/src/management/profile.rs
-index aec3876..76bc41b 100644
+index aec3876..f2185af 100644
 --- a/server/library/src/management/profile.rs
 +++ b/server/library/src/management/profile.rs
 @@ -715,8 +715,10 @@ fn custom_target_warnings(program: &[Statement], script_name: &str, warnings: &m
@@ -60,7 +60,7 @@ index aec3876..76bc41b 100644
          mutations,
          warnings,
          scrubbed,
-@@ -1877,6 +1882,88 @@ mod tests {
+@@ -1877,6 +1882,89 @@ mod tests {
          PathCompatibilitySettings, RelationshipType,
      };
  
@@ -68,7 +68,8 @@ index aec3876..76bc41b 100644
 +    fn wav_naming_uses_matched_metadata_without_writing_tags() {
 +        use crate::matching::model::{CreditedArtist, ReleaseMedium};
 +
-+        let settings = settings::initial_settings();
++        let mut settings = settings::initial_settings();
++        settings.profiles.push(settings::picard_style_organizer_profile());
 +        let pinned = pin(&settings, settings::PICARD_ORGANIZER_PROFILE_ID, None).expect("pinned");
 +        let artist = CreditedArtist {
 +            name: "Claudio PRC".to_owned(),
