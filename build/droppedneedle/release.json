@@ -1,10 +1,10 @@
 {
-  "upstream_version": "3.3.0",
-  "upstream_commit": "91a80d2ab487e0441b899b306dd034ea2d21a10a",
-  "upstream_image": "droppedneedle/droppedneedle:v3.3.0@sha256:736a474de46a824599107554915c883b3692c144dcd36288dba26f167180ac6f",
+  "upstream_version": "3.4.0",
+  "upstream_commit": "0191ade4f938cbad810f982692f5cf65b551e182",
+  "upstream_image": "droppedneedle/droppedneedle:v3.4.0@sha256:1c49c2fffedd530b65535983c063623347306093637f248334389d7b5c112fa9",
   "image": "ghcr.io/brahimvandenbrande/droppedneedle",
-  "tag": "3.3.0-labels.2",
-  "app_version": "3.3.0-labels.2",
-  "commit_tag": "v3.3.0+needle.labels.2",
-  "patch": "droppedneedle-3.3.0-labels.patch"
+  "tag": "3.4.0-labels.1",
+  "app_version": "3.4.0-labels.1",
+  "commit_tag": "v3.4.0+needle.labels.1",
+  "patch": "droppedneedle-3.4.0-labels.patch"
 }

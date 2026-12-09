@@ -1,0 +1,238 @@
+diff --git a/docs/connect-your-app.md b/docs/connect-your-app.md
+index 24f6a4f..6a5bf31 100644
+--- a/docs/connect-your-app.md
++++ b/docs/connect-your-app.md
+@@ -95,3 +95,11 @@ A share link is a link to songs that anyone can open, with no account: it opens
+ - **The address:** links use the first `https` address under Settings > Security > [Public address](reverse-proxy-and-security.md#public-address), else the address the app or browser used. For links that work outside your network, your reverse proxy only has to publish addresses that start with `/share/` (after any `BASE_PATH`); the rest of the server can stay private.
+ 
+ The page counts its visits, at most one a minute, which the app can show. Each address may open share pages at the rate limit for requests without sign-in.
++
++
++## Record labels
++
++OpenSubsonic albums expose `recordLabels` from the exact selected release's
++stored MusicBrainz metadata. Album lists, search, artist albums and album details
++use the same projection. An unknown label is an empty array. Browsing does not
++fetch new metadata, inspect folder names, or modify music files.
+diff --git a/server/compat/src/library.rs b/server/compat/src/library.rs
+index 38725a5..10e2c9a 100644
+--- a/server/compat/src/library.rs
++++ b/server/compat/src/library.rs
+@@ -705,6 +705,36 @@ impl CompatLibrary {
+             .collect())
+     }
+ 
++    /// Record labels from the selected release's stored MusicBrainz document.
++    /// Never fetches remote metadata or infers labels from directory names.
++    pub async fn release_labels(
++        &self,
++        ids: &PlayerIds,
++    ) -> Result<HashMap<String, Vec<String>>, CompatError> {
++        let mut releases: Vec<String> = ids
++            .albums
++            .values()
++            .filter_map(|album| album.release_mbid.as_ref())
++            .map(|id| id.trim().to_ascii_lowercase())
++            .collect();
++        releases.sort_unstable();
++        releases.dedup();
++        let mut labels = HashMap::new();
++        for chunk in releases.chunks(500) {
++            for (id, document) in self.catalog.stored_release_documents(chunk).await? {
++                labels.insert(id, stored_record_labels(&document));
++            }
++        }
++        Ok(ids
++            .albums
++            .iter()
++            .filter_map(|(album, identity)| {
++                let release = identity.release_mbid.as_ref()?.trim().to_ascii_lowercase();
++                Some((album.clone(), labels.get(&release)?.clone()))
++            })
++            .collect())
++    }
++
+     /// The MusicBrainz ids players are sent for some albums and artists.
+     pub async fn player_ids(
+         &self,
+@@ -1082,3 +1112,44 @@ impl CompatLibrary {
+         Ok(found)
+     }
+ }
++
++/// Label names are stored as distinct values; punctuation is part of a name.
++fn stored_record_labels(document: &str) -> Vec<String> {
++    #[derive(serde::Deserialize)]
++    struct Labels {
++        #[serde(default)]
++        labels: Vec<String>,
++    }
++    let Ok(document) = serde_json::from_str::<Labels>(document) else {
++        return Vec::new();
++    };
++    let mut seen = HashSet::new();
++    document
++        .labels
++        .into_iter()
++        .map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "))
++        .filter(|name| !name.is_empty() && seen.insert(name.to_lowercase()))
++        .collect()
++}
++
++#[cfg(test)]
++mod record_label_tests {
++    use super::stored_record_labels;
++
++    #[test]
++    fn record_labels_preserve_joint_imprints_and_remove_blank_duplicates() {
++        assert_eq!(
++            stored_record_labels(
++                r#"{"labels":[" Warp ","warp",""," A & B / Records ","[no label]"]}"#
++            ),
++            vec!["Warp", "A & B / Records", "[no label]"]
++        );
++    }
++
++    #[test]
++    fn record_labels_unknown_or_bad_metadata_stays_empty() {
++        for document in ["{}", "null", "not json", r#"{"labels":null}"#] {
++            assert!(stored_record_labels(document).is_empty());
++        }
++    }
++}
+diff --git a/server/compat/src/subsonic/models.rs b/server/compat/src/subsonic/models.rs
+index 61b15f8..df0c13b 100644
+--- a/server/compat/src/subsonic/models.rs
++++ b/server/compat/src/subsonic/models.rs
+@@ -116,7 +116,7 @@ pub struct SArtist {
+ ///
+ /// The keys after `discTitles`, the ratings and `releaseDate` aside, are
+ /// ones Navidrome 0.62.0 sends on every album and the app holds nothing
+-/// for: no label, mood, explicit flag or version is read from the tags.
++/// for: no mood, explicit flag or version is read from the tags.
+ /// Each carries what Navidrome sends for "none" (checked against its
+ /// recorded `getAlbum` answer). `userRating` is sent on every album, 0
+ /// when the caller has not rated it.
+@@ -196,6 +196,8 @@ pub struct SAlbumID3 {
+     /// This edition's release date, an empty object when unknown.
+     #[serde(serialize_with = "date_or_empty")]
+     pub releaseDate: Option<SItemDate>,
++    /// Labels from the selected release's stored MusicBrainz metadata.
++    pub recordLabels: Vec<SRecordLabel>,
+     /// The keys for album tags the app does not read.
+     #[serde(flatten)]
+     pub unreadTags: UnreadAlbumTags,
+@@ -205,16 +207,22 @@ pub struct SAlbumID3 {
+ }
+ 
+ /// Keys Navidrome 0.62.0 sends on every album for tags the app does not
+-/// read: label, mood, explicit flag and version, each with what Navidrome
++/// read: mood, explicit flag and version, each with what Navidrome
+ /// sends for "none".
+ #[derive(Debug, Clone, Default, Serialize)]
+ pub struct UnreadAlbumTags {
+-    recordLabels: [String; 0],
+     moods: [String; 0],
+     explicitStatus: &'static str,
+     version: &'static str,
+ }
+ 
++/// OpenSubsonic record label.
++#[derive(Debug, Clone, Serialize)]
++pub struct SRecordLabel {
++    /// The label name, kept as one value even when it contains punctuation.
++    pub name: String,
++}
++
+ /// Genre item.
+ #[derive(Debug, Clone, Default, Serialize)]
+ pub struct SItemGenre {
+diff --git a/server/compat/src/subsonic/store.rs b/server/compat/src/subsonic/store.rs
+index 86265cc..e71193f 100644
+--- a/server/compat/src/subsonic/store.rs
++++ b/server/compat/src/subsonic/store.rs
+@@ -199,6 +199,7 @@ fn view_album(album: PlayerAlbum, ids: &PlayerIds, local_first: bool) -> ViewAlb
+         release_date: album.release_date,
+         release_types,
+         disc_titles: Vec::new(),
++        record_labels: Vec::new(),
+         cover_version: Some(version),
+     }
+ }
+@@ -369,6 +370,7 @@ impl SubsonicStore {
+             .collect::<Vec<_>>();
+         let player_ids = self.library.player_ids(&ids, &[]).await?;
+         let counts = self.library.release_song_counts(&ids).await?;
++        let labels = self.library.release_labels(&player_ids).await?;
+         let album_credits = if ids.is_empty() {
+             HashMap::new()
+         } else {
+@@ -385,6 +387,7 @@ impl SubsonicStore {
+                     .unwrap_or_default();
+                 ViewAlbum {
+                     release_song_count: count,
++                    record_labels: labels.get(&album.record.id).cloned().unwrap_or_default(),
+                     album_artists: credits,
+                     ..view_album(album, &player_ids, local_first)
+                 }
+diff --git a/server/compat/src/subsonic/views.rs b/server/compat/src/subsonic/views.rs
+index 53977b0..869bb8e 100644
+--- a/server/compat/src/subsonic/views.rs
++++ b/server/compat/src/subsonic/views.rs
+@@ -7,8 +7,8 @@ use std::path::{Component, Path};
+ 
+ use super::ids::{IdKind, cover_id, encode};
+ use super::models::{
+-    SAlbumID3, SArtist, SArtistID3, SChild, SDiscTitle, SGenre, SItemDate, SItemGenre, SReplayGain,
+-    UnreadAlbumTags, UnreadTags,
++    SAlbumID3, SArtist, SArtistID3, SChild, SDiscTitle, SGenre, SItemDate, SItemGenre,
++    SRecordLabel, SReplayGain, UnreadAlbumTags, UnreadTags,
+ };
+ 
+ /// MIME per extension, from the stream engine's table (unknown ->
+@@ -204,6 +204,8 @@ pub struct ViewAlbum {
+     pub release_date: Option<String>,
+     /// Release types (defaults to ["album"], or ["compilation"]).
+     pub release_types: Option<Vec<String>>,
++    /// Labels of the selected release, when known.
++    pub record_labels: Vec<String>,
+     /// (disc, title) pairs.
+     pub disc_titles: Vec<(i64, String)>,
+     /// The cover version its cover id carries.
+@@ -467,6 +469,11 @@ pub fn to_album_id3(view: &ViewAlbum) -> SAlbumID3 {
+             .collect(),
+         userRating: ViewRating::own(view.rating.as_ref()).unwrap_or(0),
+         averageRating: ViewRating::average(view.rating.as_ref()),
++        recordLabels: view
++            .record_labels
++            .iter()
++            .map(|name| SRecordLabel { name: name.clone() })
++            .collect(),
+         unreadTags: UnreadAlbumTags::default(),
+         song: None,
+     }
+@@ -650,3 +657,24 @@ pub fn to_genre(view: &ViewGenre) -> SGenre {
+         albumCount: view.album_count,
+     }
+ }
++
++#[cfg(test)]
++mod record_label_wire_tests {
++    use super::{ViewAlbum, to_album_id3};
++
++    #[test]
++    fn record_labels_use_opensubsonic_objects_including_multiple_imprints() {
++        let album = ViewAlbum {
++            record_labels: vec!["Warp".into(), "A & B / Records".into()],
++            ..ViewAlbum::default()
++        };
++        let json = serde_json::to_value(to_album_id3(&album)).expect("serialize album");
++        assert_eq!(
++            json["recordLabels"],
++            serde_json::json!([{"name":"Warp"},{"name":"A & B / Records"}])
++        );
++        let empty =
++            serde_json::to_value(to_album_id3(&ViewAlbum::default())).expect("serialize album");
++        assert_eq!(empty["recordLabels"], serde_json::json!([]));
++    }
++}

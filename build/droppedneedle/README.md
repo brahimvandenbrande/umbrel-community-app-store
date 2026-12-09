@@ -2,7 +2,7 @@
 
 This image overlays our patched server on the exact upstream image in
 `release.json`. The patch retains DroppedNeedle's AGPL-3.0-or-later licence.
-Upstream source: https://github.com/DroppedNeedle/DroppedNeedle/tree/v3.3.0.
+Upstream source: https://github.com/DroppedNeedle/DroppedNeedle/tree/v3.4.0.
 The corresponding patch and build instructions are public in this directory.
 
 OpenSubsonic albums expose `recordLabels: [{"name": "Label"}]` from the exact
@@ -10,7 +10,7 @@ selected release's stored MusicBrainz snapshot. Multiple labels remain separate.
 Missing labels produce an empty array. The patch does not change the database,
 fetch metadata while browsing, write tags, or infer labels from folders.
 
-Revision 2 also fixes WAV organization: naming reads the profile's planned
+This build retains the WAV organization fix: naming reads the profile's planned
 metadata before unsupported tag writes are removed. WAV files keep their tags
 and receive filenames from their matched artist, album and track number. The
 build checks two distinct WAV tracks against their FLAC counterparts and
@@ -23,10 +23,10 @@ upstream version comparison tests, and builds the server. Each resulting image
 must pass its startup health check before publication. The final image index
 is published only after both architectures succeed.
 
-`COMMIT_TAG` uses `v3.3.0+needle.labels.2`: build metadata identifies our patch
-without marking 3.3.0 as a prerelease. Upstream's version checker ignores build
+`COMMIT_TAG` uses `v3.4.0+needle.labels.1`: build metadata identifies our patch
+without marking 3.4.0 as a prerelease. Upstream's version checker ignores build
 metadata, so it still reports a future upstream release correctly. Docker tags
-cannot contain `+`; the registry tag and Umbrel package use `3.3.0-labels.2`.
+cannot contain `+`; the registry tag and Umbrel package use `3.4.0-labels.1`.
 
 ## Updating
 
