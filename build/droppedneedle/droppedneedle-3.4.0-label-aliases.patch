@@ -699,7 +699,7 @@ index 7cc8de2..5621074 100644
          get get_preferences: "Read the release-type filters."
              => "Release-type filters";
 diff --git a/server/tests/compat/compat_library_journeys.rs b/server/tests/compat/compat_library_journeys.rs
-index a8c4e32..242d993 100644
+index a8c4e32..7e75ccf 100644
 --- a/server/tests/compat/compat_library_journeys.rs
 +++ b/server/tests/compat/compat_library_journeys.rs
 @@ -4631,3 +4631,105 @@ async fn app_stars_are_taste_and_the_set_reaches_its_owners_apps() {
@@ -728,7 +728,7 @@ index a8c4e32..242d993 100644
 +    let body = json!({"aliases":[{"source":"Token Records","target":"Token"}]});
 +    let (status, _) = rig.app.call("PUT", route, &[], Some(body.clone())).await;
 +    assert_eq!(status, StatusCode::UNAUTHORIZED);
-+    let player = rig.app.login_user(PLAYER).await;
++    let player = rig.app.login_user("label-alias-reader").await;
 +    let (status, _) = rig
 +        .app
 +        .call(
