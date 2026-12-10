@@ -13,35 +13,36 @@ COPY ${PATCH} /tmp/labels.patch
 RUN git apply --check /tmp/labels.patch && git apply /tmp/labels.patch
 COPY droppedneedle-3.4.0-wav-naming.patch /tmp/wav-naming.patch
 RUN git apply --check /tmp/wav-naming.patch && git apply /tmp/wav-naming.patch
+COPY droppedneedle-3.4.0-label-aliases.patch /tmp/label-aliases.patch
+RUN git apply --check /tmp/label-aliases.patch && git apply /tmp/label-aliases.patch
 RUN cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle-kernel record_label_aliases --lib \
+    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-compat record_label --lib \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-library wav_naming_uses_matched_metadata_without_writing_tags --lib \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-catalog version::tests --lib \
     && cargo build --profile local --locked --manifest-path server/Cargo.toml \
-      -p droppedneedle --bin droppedneedle
-
-# Retain the tested base build cache, then compile the shared registry patch.
-COPY droppedneedle-3.4.0-label-aliases.patch /tmp/label-aliases.patch
-RUN git apply --check /tmp/label-aliases.patch && git apply /tmp/label-aliases.patch \
-    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
-      -p droppedneedle-kernel record_label_aliases --lib \
-    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
-      -p droppedneedle-compat record_label --lib \
-    && cargo build --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --bin droppedneedle \
+    && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
+    && /src/droppedneedle-production --print-openapi > /src/openapi.json
+
+# Integration checks use a separate stage; the shipping binary is retained
+# before Cargo enables any test-support features.
+FROM build AS tested
+COPY droppedneedle-3.4.0-label-alias-tests.patch /tmp/label-alias-tests.patch
+RUN git apply --check /tmp/label-alias-tests.patch && git apply /tmp/label-alias-tests.patch \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
-      -p droppedneedle --test compat record_label_aliases_are_shared_live_and_reversible \
-    && /src/server/target/local/droppedneedle --print-openapi > /src/openapi.json
+      -p droppedneedle --test compat record_label_aliases_are_shared_live_and_reversible
 
 FROM node:26.14.0-bookworm-slim AS frontend
 WORKDIR /app/frontend
-COPY --from=build /src/frontend/package.json /src/frontend/pnpm-lock.yaml /src/frontend/pnpm-workspace.yaml /src/frontend/.npmrc ./
+COPY --from=tested /src/frontend/package.json /src/frontend/pnpm-lock.yaml /src/frontend/pnpm-workspace.yaml /src/frontend/.npmrc ./
 RUN npm install -g --no-audit --no-fund "$(node -p "require('./package.json').packageManager")" \
     && pnpm install --frozen-lockfile
-COPY --from=build /src/frontend/ ./
-COPY --from=build /src/openapi.json /app/openapi.json
+COPY --from=tested /src/frontend/ ./
+COPY --from=tested /src/openapi.json /app/openapi.json
 ENV DROPPEDNEEDLE_BASE_PATH_PLACEHOLDER=1
 RUN pnpm exec openapi-typescript /app/openapi.json -o src/lib/api/v3/openapi.d.ts \
     && pnpm check \
@@ -52,10 +53,10 @@ FROM ${UPSTREAM_IMAGE}
 ARG COMMIT_TAG
 ARG VCS_REF
 ENV COMMIT_TAG=${COMMIT_TAG}
-COPY --from=build --chmod=0755 /src/server/target/local/droppedneedle /usr/local/bin/droppedneedle
+COPY --from=tested --chmod=0755 /src/droppedneedle-production /usr/local/bin/droppedneedle
 COPY --from=frontend /app/frontend/build /app/static
 COPY --from=frontend /app/NOTICES-web-ui.txt /usr/share/doc/droppedneedle/NOTICES-web-ui.txt
-COPY --from=build /src/openapi.json /usr/share/doc/droppedneedle/needle-labels/openapi.json
+COPY --from=tested /src/openapi.json /usr/share/doc/droppedneedle/needle-labels/openapi.json
 COPY --from=frontend /app/frontend/src/lib/api/v3/openapi.d.ts /usr/share/doc/droppedneedle/needle-labels/openapi.d.ts
 COPY *.patch release.json README.md LICENSE-AGPLv3.txt /usr/share/doc/droppedneedle/needle-labels/
 LABEL org.opencontainers.image.source="https://github.com/brahimvandenbrande/umbrel-community-app-store" \
