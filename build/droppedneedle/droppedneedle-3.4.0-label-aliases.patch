@@ -497,10 +497,10 @@ index a5a7193..66285e7 100644
  pub trait Section: Default + serde::Serialize + serde::de::DeserializeOwned {
 diff --git a/server/kernel/src/runtime_config/sections/record_labels.rs b/server/kernel/src/runtime_config/sections/record_labels.rs
 new file mode 100644
-index 0000000..7798046
+index 0000000..73f6e39
 --- /dev/null
 +++ b/server/kernel/src/runtime_config/sections/record_labels.rs
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,171 @@
 +//! Shared display aliases. Provider snapshots and embedded tags stay unchanged.
 +use super::{Section, validation};
 +use crate::runtime_config::error::ConfigError;
@@ -540,11 +540,17 @@ index 0000000..7798046
 +impl RecordLabelSettings {
 +    /// Resolve approved alias chains and deduplicate joint label credits.
 +    pub fn canonical_names(&self, names: &[String]) -> Vec<String> {
-+        let aliases: BTreeMap<String, String> = self
++        let mut aliases: BTreeMap<String, String> = self
 +            .aliases
 +            .iter()
 +            .map(|alias| (key(&alias.source), clean(&alias.target)))
 +            .collect();
++        // A canonical target also fixes casing on releases already using that name.
++        for alias in &self.aliases {
++            aliases
++                .entry(key(&alias.target))
++                .or_insert_with(|| clean(&alias.target));
++        }
 +        let mut seen = HashSet::new();
 +        names
 +            .iter()
@@ -639,6 +645,7 @@ index 0000000..7798046
 +                " TOKEN  Records ".into(),
 +                "Token".into(),
 +                "Token Recordings".into(),
++                "tOkEn".into(),
 +                "Other Records".into(),
 +                "A & B / Records".into()
 +            ]),
