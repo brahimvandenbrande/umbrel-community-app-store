@@ -61,6 +61,15 @@ jobs:
           done
           docker logs labels-smoke
           exit 1
+      - name: Export generated API contract
+        run: |
+          mkdir -p contract
+          docker cp labels-smoke:/usr/share/doc/droppedneedle/needle-labels/openapi.json contract/openapi.json
+          docker cp labels-smoke:/usr/share/doc/droppedneedle/needle-labels/openapi.d.ts contract/openapi.d.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: label-alias-contract-${{ matrix.arch }}
+          path: contract/
       - name: Remove smoke-test container
         if: always()
         run: docker rm -fv labels-smoke || true

@@ -54,3 +54,19 @@ For a local native build, use the Dockerfile with `UPSTREAM_IMAGE`,
 `UPSTREAM_COMMIT`, `PATCH` and `COMMIT_TAG` build arguments from `release.json`,
 and `VCS_REF` set to the app-store source commit. The image retains upstream's
 entrypoint, web UI, health check, and persistent-data locations.
+
+## Shared record label aliases
+
+The labels.2 build adds a database-backed registry under Settings > Library >
+Record label aliases. An admin can save `Token Records` to `Token` once. The
+server resolves names in OpenSubsonic recordLabels, Jellyfin album Studios and
+native release details. Existing and future albums use the same registry.
+Provider snapshots and music tags are unchanged, and deleting an alias restores
+the original name. Clients must refresh their cached metadata after changes.
+
+The shared patch adds no database migration. It uses the existing typed settings
+store and admin route registration. Invalid, duplicate and cyclic aliases are
+rejected. The image build tests alias identity rules and a production-builder
+journey covering admin permissions, persistence, both player protocols and undo.
+The web UI is rebuilt against the server-generated API contract; both generated
+contract files are included with the image's source notices.

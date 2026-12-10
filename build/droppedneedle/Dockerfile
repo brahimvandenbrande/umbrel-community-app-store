@@ -22,11 +22,41 @@ RUN cargo test --profile local --locked --manifest-path server/Cargo.toml \
     && cargo build --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --bin droppedneedle
 
+# Retain the tested base build cache, then compile the shared registry patch.
+COPY droppedneedle-3.4.0-label-aliases.patch /tmp/label-aliases.patch
+RUN git apply --check /tmp/label-aliases.patch && git apply /tmp/label-aliases.patch \
+    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle-kernel record_label_aliases --lib \
+    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle-compat record_label --lib \
+    && cargo build --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --bin droppedneedle \
+    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --test compat record_label_aliases_are_shared_live_and_reversible \
+    && /src/server/target/local/droppedneedle --print-openapi > /src/openapi.json
+
+FROM node:26.14.0-bookworm-slim AS frontend
+WORKDIR /app/frontend
+COPY --from=build /src/frontend/package.json /src/frontend/pnpm-lock.yaml /src/frontend/pnpm-workspace.yaml /src/frontend/.npmrc ./
+RUN npm install -g --no-audit --no-fund "$(node -p "require('./package.json').packageManager")" \
+    && pnpm install --frozen-lockfile
+COPY --from=build /src/frontend/ ./
+COPY --from=build /src/openapi.json /app/openapi.json
+ENV DROPPEDNEEDLE_BASE_PATH_PLACEHOLDER=1
+RUN pnpm exec openapi-typescript /app/openapi.json -o src/lib/api/v3/openapi.d.ts \
+    && pnpm check \
+    && pnpm run build --sourcemap hidden \
+    && node scripts/notices.mjs build /app/NOTICES-web-ui.txt
+
 FROM ${UPSTREAM_IMAGE}
 ARG COMMIT_TAG
 ARG VCS_REF
 ENV COMMIT_TAG=${COMMIT_TAG}
 COPY --from=build --chmod=0755 /src/server/target/local/droppedneedle /usr/local/bin/droppedneedle
+COPY --from=frontend /app/frontend/build /app/static
+COPY --from=frontend /app/NOTICES-web-ui.txt /usr/share/doc/droppedneedle/NOTICES-web-ui.txt
+COPY --from=build /src/openapi.json /usr/share/doc/droppedneedle/needle-labels/openapi.json
+COPY --from=frontend /app/frontend/src/lib/api/v3/openapi.d.ts /usr/share/doc/droppedneedle/needle-labels/openapi.d.ts
 COPY *.patch release.json README.md LICENSE-AGPLv3.txt /usr/share/doc/droppedneedle/needle-labels/
 LABEL org.opencontainers.image.source="https://github.com/brahimvandenbrande/umbrel-community-app-store" \
       org.opencontainers.image.version="${COMMIT_TAG}" \

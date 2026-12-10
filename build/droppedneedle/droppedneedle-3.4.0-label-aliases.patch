@@ -1,0 +1,803 @@
+diff --git a/docs/connect-your-app.md b/docs/connect-your-app.md
+index 6a5bf31..341d068 100644
+--- a/docs/connect-your-app.md
++++ b/docs/connect-your-app.md
+@@ -103,3 +103,18 @@ OpenSubsonic albums expose `recordLabels` from the exact selected release's
+ stored MusicBrainz metadata. Album lists, search, artist albums and album details
+ use the same projection. An unknown label is an empty array. Browsing does not
+ fetch new metadata, inspect folder names, or modify music files.
++
++### Shared record label aliases
++
++Admins can open Settings > Library > Record label aliases and save alternative
++names with one shared name, such as `Token Records` to `Token`. DroppedNeedle
++keeps the rules in its database and applies them when serving release metadata:
++OpenSubsonic `recordLabels`, Jellyfin album `Studios`, and native album details.
++Existing and future albums use the same rules. Refresh an app's library or label
++index after changing them; apps may cache metadata.
++
++Aliases are explicit identities. DroppedNeedle does not remove words such as
++Records from every label or combine similar names automatically. Alias chains
++are supported; cycles and duplicate source names are refused. Removing an alias
++restores the provider's original name. Neither provider snapshots nor music files
++are changed. These rules are separate from Library Management's tag-writing rules.
+diff --git a/frontend/src/lib/features/settings/components/SettingsLibrary.svelte b/frontend/src/lib/features/settings/components/SettingsLibrary.svelte
+index 5648d55..deef099 100644
+--- a/frontend/src/lib/features/settings/components/SettingsLibrary.svelte
++++ b/frontend/src/lib/features/settings/components/SettingsLibrary.svelte
+@@ -24,6 +24,7 @@
+ 	import SettingsImportFolder from './SettingsImportFolder.svelte';
+ 	import SettingsSoundAnalysis from './SettingsSoundAnalysis.svelte';
+ 	import SettingsLibraryCard from './SettingsLibraryCard.svelte';
++	import SettingsRecordLabels from './SettingsRecordLabels.svelte';
+ 	import { createLibraryCard } from './libraryCard.svelte';
+ 	import SettingsLyrics from './SettingsLyrics.svelte';
+ 	import SettingsCovers from './SettingsCovers.svelte';
+@@ -355,6 +356,7 @@
+ 	<SettingsLibraryCard card={library} />
+ 
+ 	{#if authStore.isAdmin}
++		<SettingsRecordLabels />
+ 		<SettingsImportFolder aboveReady={!settingsQuery.isPending} />
+ 		<SettingsSoundAnalysis />
+ 	{/if}
+diff --git a/frontend/src/lib/features/settings/components/SettingsRecordLabels.svelte b/frontend/src/lib/features/settings/components/SettingsRecordLabels.svelte
+new file mode 100644
+index 0000000..3cde23b
+--- /dev/null
++++ b/frontend/src/lib/features/settings/components/SettingsRecordLabels.svelte
+@@ -0,0 +1,65 @@
++<script lang="ts">
++	import {
++		getRecordLabelSettingsQuery,
++		createSaveRecordLabelSettingsMutation
++	} from '../queries/SectionSettingsQueries.svelte';
++	import { authStore } from '$lib/stores/authStore.svelte';
++	import { createSettingsSection } from '$lib/ui/settingsSection.svelte';
++	import Card from '$lib/ui/Card.svelte';
++	import CardTitle from '$lib/ui/CardTitle.svelte';
++	import QueryBoundary from '$lib/ui/QueryBoundary.svelte';
++	import TextField from '$lib/ui/TextField.svelte';
++	import Button from '$lib/ui/Button.svelte';
++	import SaveBar from '$lib/ui/SaveBar.svelte';
++
++	const section = createSettingsSection(
++		getRecordLabelSettingsQuery(() => authStore.isAdmin),
++		createSaveRecordLabelSettingsMutation(),
++		{ savedMessage: 'Label aliases saved for all connected apps.' }
++	);
++</script>
++
++<Card as="section" variant="bordered">
++	{#snippet header()}<CardTitle as="h3">Record label aliases</CardTitle>{/snippet}
++	<p class="text-sm text-muted">
++		Use one name for a label across DroppedNeedle and connected apps. These rules also apply to
++		future albums. Music files and their tags stay unchanged.
++	</p>
++	<QueryBoundary query={section} what="the record label aliases">
++		{#snippet children(draft)}
++			<div class="mt-4 space-y-4">
++				{#each draft.aliases as alias, i (i)}
++					<div class="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
++						<TextField
++							label="Alternative name"
++							bind:value={alias.source}
++							placeholder="Token Records"
++						/>
++						<TextField label="Shared name" bind:value={alias.target} placeholder="Token" />
++						<Button
++							variant="ghost"
++							onclick={() => {
++								draft.aliases = draft.aliases.filter((_, n) => n !== i);
++							}}
++						>
++							Remove alias
++						</Button>
++					</div>
++				{/each}
++				<Button
++					variant="outline"
++					onclick={() => {
++						draft.aliases = [...draft.aliases, { source: '', target: '' }];
++					}}
++				>
++					Add label alias
++				</Button>
++				<p class="text-sm text-muted">
++					Only combine names you know belong to the same label. Remove an alias and save to restore
++					the original names. Refresh your player's library to update cached labels.
++				</p>
++				<SaveBar {...section.bar} />
++			</div>
++		{/snippet}
++	</QueryBoundary>
++</Card>
+diff --git a/frontend/src/lib/features/settings/queries/SectionSettingsQueries.svelte.ts b/frontend/src/lib/features/settings/queries/SectionSettingsQueries.svelte.ts
+index 4bbf9dd..3545e9f 100644
+--- a/frontend/src/lib/features/settings/queries/SectionSettingsQueries.svelte.ts
++++ b/frontend/src/lib/features/settings/queries/SectionSettingsQueries.svelte.ts
+@@ -9,6 +9,7 @@ import { setQueryDataWithPersister } from '$lib/queries/QueryClient';
+ import { authStore } from '$lib/stores/authStore.svelte';
+ import { SettingsQueryKeyFactory } from './SettingsQueryKeyFactory';
+ import {
++	catalogChanged,
+ 	anyArtistChanged,
+ 	authProvidersChanged,
+ 	concertsChanged,
+@@ -301,3 +302,13 @@ export const createNavidromePlaylistSyncMutation = () =>
+ 		effects: () => [],
+ 		mutationFn: () => api.v3.POST(v3('/api/v3/settings/navidrome/playlist-sync'))
+ 	}));
++
++export type RecordLabelSettings = Schemas['RecordLabelSettings'];
++const recordLabels = section<RecordLabelSettings>(
++	'record-labels',
++	(signal) => api.v3.GET(v3('/api/v3/settings/record-labels'), { signal }),
++	(body) => api.v3.PUT(v3('/api/v3/settings/record-labels'), body),
++	() => [catalogChanged(authStore.user?.id)]
++);
++export const getRecordLabelSettingsQuery = recordLabels.query;
++export const createSaveRecordLabelSettingsMutation = recordLabels.save;
+diff --git a/server/catalog/src/metadata/album.rs b/server/catalog/src/metadata/album.rs
+index 7e90828..281d1d7 100644
+--- a/server/catalog/src/metadata/album.rs
++++ b/server/catalog/src/metadata/album.rs
+@@ -310,6 +310,22 @@ const EDITION_PAGE: u32 = 100;
+ const EDITION_PAGES: u32 = 5;
+ 
+ impl Catalog {
++    /// Resolve display names at read time, including already cached releases.
++    pub fn canonical_record_labels(&self, names: &[String]) -> Result<Vec<String>, CatalogError> {
++        Ok(self.record_label_settings()?.canonical_names(names))
++    }
++
++    /// One registry snapshot for a whole metadata response.
++    pub fn record_label_settings(
++        &self,
++    ) -> Result<droppedneedle_kernel::runtime_config::sections::RecordLabelSettings, CatalogError>
++    {
++        self.upstream()
++            .settings()
++            .record_labels()
++            .ok_or_else(|| CatalogError::Internal("record label settings could not be read".into()))
++    }
++
+     pub(super) fn group_key(&self, mbid: &str) -> CacheKey {
+         let (_, namespace) = self.upstream().musicbrainz(RequestPriority::UserInitiated);
+         CacheKey::new(Source::MusicBrainz, &[&namespace, "rg", mbid])
+@@ -399,32 +415,49 @@ impl Catalog {
+     ) -> Result<ReleaseCore, CatalogError> {
+         let catalog = self.clone();
+         let id = mbid.to_owned();
+-        self.cached(
+-            &self.release_key(mbid),
+-            Policy::MUSICBRAINZ_ENTITY,
+-            priority,
+-            move |priority| async move {
+-                let (client, _) = catalog.upstream().musicbrainz(priority);
+-                let found = client
+-                    .lookup_release(&id, &RELEASE_INCLUDES, Criticality::IdentityCritical)
+-                    .await
+-                    .map_err(mb_error)?;
+-                Ok(match found {
+-                    None => Fetched::Missing,
+-                    Some(lookup) => Fetched::Found(ReleaseDetail::from_wire(lookup.entity)),
+-                })
+-            },
+-        )
+-        .await
++        let mut detail = self
++            .cached(
++                &self.release_key(mbid),
++                Policy::MUSICBRAINZ_ENTITY,
++                priority,
++                move |priority| async move {
++                    let (client, _) = catalog.upstream().musicbrainz(priority);
++                    let found = client
++                        .lookup_release(&id, &RELEASE_INCLUDES, Criticality::IdentityCritical)
++                        .await
++                        .map_err(mb_error)?;
++                    Ok(match found {
++                        None => Fetched::Missing,
++                        Some(lookup) => Fetched::Found(ReleaseDetail::from_wire(lookup.entity)),
++                    })
++                },
++            )
++            .await?;
++        if let Some(release) = &mut detail {
++            release.label = self
++                .canonical_record_labels(&release.label.clone().into_iter().collect::<Vec<_>>())?
++                .into_iter()
++                .next();
++        }
++        Ok(detail)
+     }
+ 
+     /// A release detail already held, fresh or stale; never dials out.
+     pub(super) async fn cached_release_detail(&self, mbid: &str) -> Option<ReleaseDetail> {
+-        self.upstream()
++        let mut release: ReleaseDetail = self
++            .upstream()
+             .cache()
+             .peek(&self.release_key(mbid))
+             .await
+-            .flatten()
++            .flatten()?;
++        match self.canonical_record_labels(&release.label.clone().into_iter().collect::<Vec<_>>()) {
++            Ok(labels) => release.label = labels.into_iter().next(),
++            Err(error) => {
++                tracing::warn!(%error, "cached release labels unavailable");
++                return None;
++            }
++        }
++        Some(release)
+     }
+ 
+     /// The audio track count ([`audio_track_count`]) of each of
+diff --git a/server/catalog/src/metadata/upstream.rs b/server/catalog/src/metadata/upstream.rs
+index a5455d3..8525a1b 100644
+--- a/server/catalog/src/metadata/upstream.rs
++++ b/server/catalog/src/metadata/upstream.rs
+@@ -14,7 +14,8 @@ use droppedneedle_kernel::runtime_config::secret_sections::{
+     AdvancedSettings, SpotifySettings, YouTubeConnection,
+ };
+ use droppedneedle_kernel::runtime_config::sections::{
+-    ListenBrainzSettings, MusicBrainzSettings, UserPreferences, listenbrainz_reads_on,
++    ListenBrainzSettings, MusicBrainzSettings, RecordLabelSettings, UserPreferences,
++    listenbrainz_reads_on,
+ };
+ use droppedneedle_kernel::runtime_config::{ConfigStore, Listed, Live};
+ use droppedneedle_library::edition_prefs::LivePreferences;
+@@ -33,6 +34,11 @@ use crate::discover::listening::shared::Lender;
+ 
+ /// The settings the catalog reads, once per call.
+ pub trait CatalogSettings: Send + Sync {
++    /// Shared display aliases, unavailable while the saved registry does not read.
++    fn record_labels(&self) -> Option<RecordLabelSettings> {
++        Some(RecordLabelSettings::default())
++    }
++
+     /// MusicBrainz source selection; `None` while it does not read.
+     fn musicbrainz(&self) -> Option<MusicBrainzSettings>;
+     /// Release-type filters.
+@@ -93,6 +99,7 @@ pub fn audiodb_off() -> AdvancedSettings {
+ 
+ /// The catalog's settings, each a live handle read per call.
+ pub struct LiveCatalogSettings {
++    record_labels: Live<RecordLabelSettings>,
+     musicbrainz: Live<MusicBrainzSettings>,
+     preferences: Live<UserPreferences>,
+     advanced: Live<AdvancedSettings>,
+@@ -106,6 +113,7 @@ impl LiveCatalogSettings {
+     /// Live handles on the catalog's sections in `config`.
+     pub fn new(config: &ConfigStore) -> Self {
+         Self {
++            record_labels: config.live(),
+             musicbrainz: config.live(),
+             preferences: config.live(),
+             advanced: config.live(),
+@@ -118,6 +126,12 @@ impl LiveCatalogSettings {
+ }
+ 
+ impl CatalogSettings for LiveCatalogSettings {
++    fn record_labels(&self) -> Option<RecordLabelSettings> {
++        self.record_labels
++            .read()
++            .map(|settings| (**settings).clone())
++    }
++
+     fn musicbrainz(&self) -> Option<MusicBrainzSettings> {
+         self.musicbrainz.read().map(|settings| (**settings).clone())
+     }
+diff --git a/server/compat/src/jellyfin/builders.rs b/server/compat/src/jellyfin/builders.rs
+index 2fbe794..6115cca 100644
+--- a/server/compat/src/jellyfin/builders.rs
++++ b/server/compat/src/jellyfin/builders.rs
+@@ -158,6 +158,7 @@ fn base(id: String, name: String, server_id: &str) -> BaseItemDto {
+         media_sources: None,
+         media_streams: None,
+         detail: None,
++        studios: None,
+     }
+ }
+ 
+@@ -208,7 +209,6 @@ fn item_detail(display_preferences_id: String) -> ItemDetail {
+         play_access: "Full".to_owned(),
+         remote_trailers: EmptyList,
+         people: EmptyList,
+-        studios: EmptyList,
+         genre_items: Vec::new(),
+         local_trailer_count: 0,
+         special_feature_count: 0,
+@@ -260,6 +260,7 @@ pub fn music_view(library_id: &str, server_id: &str, child_count: usize) -> Base
+     dto.genres = Some(Vec::new());
+     dto.date_created = Some(DEFAULT_DATE.to_owned());
+     dto.provider_ids = Some(BTreeMap::new());
++    dto.studios.get_or_insert_with(Vec::new);
+     dto.detail = Some(item_detail(library_id.to_owned()));
+     seal(dto)
+ }
+@@ -379,6 +380,14 @@ impl<'a> Builder<'a> {
+         let tag = a.image_tag.clone();
+         let mut dto = base(album_id.clone(), a.title.clone(), self.server_id);
+         dto.item_type = "MusicAlbum".to_owned();
++        if !a.record_labels.is_empty() {
++            dto.studios = Some(
++                a.record_labels
++                    .iter()
++                    .map(|name| super::models::Studio { name: name.clone() })
++                    .collect(),
++            );
++        }
+         dto.is_folder = true;
+         dto.sort_name = Some(a.title.clone());
+         dto.run_time_ticks = ticks(a.total_duration_seconds);
+@@ -514,6 +523,7 @@ impl<'a> Builder<'a> {
+             ("recording", t.recording_mbid.as_deref()),
+         ]);
+         detail.genre_items = self.genre_items(&dto).await;
++        dto.studios.get_or_insert_with(Vec::new);
+         dto.detail = Some(detail);
+         seal(dto)
+     }
+@@ -536,6 +546,7 @@ impl<'a> Builder<'a> {
+             .flatten()
+             .next()
+             .map(|a| a.id.clone());
++        dto.studios.get_or_insert_with(Vec::new);
+         dto.detail = Some(detail);
+         seal(dto)
+     }
+@@ -552,6 +563,7 @@ impl<'a> Builder<'a> {
+         detail.song_count = Some(ar.track_count);
+         detail.music_video_count = Some(0);
+         dto.parent_id = Some(library_id.to_owned());
++        dto.studios.get_or_insert_with(Vec::new);
+         dto.detail = Some(detail);
+         seal(dto)
+     }
+@@ -559,6 +571,7 @@ impl<'a> Builder<'a> {
+     /// One playlist fetched by id.
+     pub async fn playlist_full(&self, p: &PlaylistView) -> BaseItemDto {
+         let mut dto = self.playlist(p).await;
++        dto.studios.get_or_insert_with(Vec::new);
+         dto.detail = Some(item_detail(type_preferences_id(&dto.item_type)));
+         seal(dto)
+     }
+diff --git a/server/compat/src/jellyfin/library.rs b/server/compat/src/jellyfin/library.rs
+index 907e4d0..478506c 100644
+--- a/server/compat/src/jellyfin/library.rs
++++ b/server/compat/src/jellyfin/library.rs
+@@ -101,6 +101,7 @@ fn album_view(album: PlayerAlbum, local_first: bool) -> AlbumView {
+         )
+     });
+     AlbumView {
++        record_labels: Vec::new(),
+         id: record.id,
+         release_group_mbid: record.release_group_mbid,
+         release_mbid: record.release_mbid,
+@@ -235,8 +236,10 @@ impl JellyfinLibrary {
+         let starred = self.library.starred(user_id, "album", &ids).await?;
+         let plays = self.library.played_values(user_id, "album", &ids).await?;
+         let player_ids = self.library.player_ids(&ids, &[]).await?;
++        let labels = self.library.release_labels(&player_ids).await?;
+         let album_credits = self.library.album_artist_credits(&ids).await?;
+         for view in &mut views {
++            view.record_labels = labels.get(&view.id).cloned().unwrap_or_default();
+             if let Some(album) = player_ids.albums.get(&view.id) {
+                 view.release_group_mbid = album.release_group_mbid.clone();
+                 view.release_mbid = album.release_mbid.clone();
+diff --git a/server/compat/src/jellyfin/models.rs b/server/compat/src/jellyfin/models.rs
+index eab5f95..0d20bff 100644
+--- a/server/compat/src/jellyfin/models.rs
++++ b/server/compat/src/jellyfin/models.rs
+@@ -372,6 +372,9 @@ pub struct BaseItemDto {
+     /// library view; lists stay short.
+     #[serde(flatten)]
+     pub detail: Option<ItemDetail>,
++    /// Record label credits, when requested or known.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub studios: Option<Vec<Studio>>,
+ }
+ 
+ /// An array this API always sends empty (people, studios, trailers, tags,
+@@ -394,6 +397,13 @@ pub struct ExternalUrl {
+     pub url: String,
+ }
+ 
++/// A record label supplied as a Jellyfin studio credit.
++#[derive(Debug, Clone, Serialize)]
++#[serde(rename_all = "PascalCase")]
++pub struct Studio {
++    pub name: String,
++}
++
+ /// The keys only the long form of an item carries.
+ #[derive(Debug, Clone, Serialize)]
+ #[serde(rename_all = "PascalCase")]
+@@ -411,7 +421,6 @@ pub struct ItemDetail {
+     pub play_access: String,
+     pub remote_trailers: EmptyList,
+     pub people: EmptyList,
+-    pub studios: EmptyList,
+     pub genre_items: Vec<NameGuidPair>,
+     pub local_trailer_count: u32,
+     pub special_feature_count: u32,
+diff --git a/server/compat/src/jellyfin/views.rs b/server/compat/src/jellyfin/views.rs
+index 83eef97..9ee2ebb 100644
+--- a/server/compat/src/jellyfin/views.rs
++++ b/server/compat/src/jellyfin/views.rs
+@@ -179,6 +179,8 @@ impl From<ReadFailed> for droppedneedle_kernel::error::ApiError {
+ /// Album row.
+ #[derive(Debug, Clone, Default)]
+ pub struct AlbumView {
++    /// Canonical release label names.
++    pub record_labels: Vec<String>,
+     /// Local album id: the Jellyfin item id and image tag come from it.
+     pub id: String,
+     /// MusicBrainz release group: the accepted match's, else the one the
+diff --git a/server/compat/src/library.rs b/server/compat/src/library.rs
+index 10e2c9a..ccc0bec 100644
+--- a/server/compat/src/library.rs
++++ b/server/compat/src/library.rs
+@@ -711,6 +711,10 @@ impl CompatLibrary {
+         &self,
+         ids: &PlayerIds,
+     ) -> Result<HashMap<String, Vec<String>>, CompatError> {
++        let aliases = self
++            .releases
++            .record_label_settings()
++            .map_err(|error| CompatError::Internal(error.to_string()))?;
+         let mut releases: Vec<String> = ids
+             .albums
+             .values()
+@@ -722,7 +726,10 @@ impl CompatLibrary {
+         let mut labels = HashMap::new();
+         for chunk in releases.chunks(500) {
+             for (id, document) in self.catalog.stored_release_documents(chunk).await? {
+-                labels.insert(id, stored_record_labels(&document));
++                labels.insert(
++                    id,
++                    aliases.canonical_names(&stored_record_labels(&document)),
++                );
+             }
+         }
+         Ok(ids
+diff --git a/server/kernel/src/runtime_config/registry.rs b/server/kernel/src/runtime_config/registry.rs
+index ab8de42..7b20da0 100644
+--- a/server/kernel/src/runtime_config/registry.rs
++++ b/server/kernel/src/runtime_config/registry.rs
+@@ -114,6 +114,7 @@ section_list! {
+         EditionPreferences,
+         Appearance,
+         Backups,
++        RecordLabelSettings,
+     ],
+     secret: [
+         YouTubeConnection,
+diff --git a/server/kernel/src/runtime_config/sections/mod.rs b/server/kernel/src/runtime_config/sections/mod.rs
+index a5a7193..66285e7 100644
+--- a/server/kernel/src/runtime_config/sections/mod.rs
++++ b/server/kernel/src/runtime_config/sections/mod.rs
+@@ -26,6 +26,7 @@ mod listening;
+ mod management;
+ mod musicbrainz;
+ mod plugins;
++mod record_labels;
+ 
+ pub use access::*;
+ pub use acquisition::*;
+@@ -36,6 +37,7 @@ pub use listening::*;
+ pub use management::*;
+ pub use musicbrainz::*;
+ pub use plugins::*;
++pub use record_labels::*;
+ 
+ /// One user-editable runtime section, stored as one settings row.
+ pub trait Section: Default + serde::Serialize + serde::de::DeserializeOwned {
+diff --git a/server/kernel/src/runtime_config/sections/record_labels.rs b/server/kernel/src/runtime_config/sections/record_labels.rs
+new file mode 100644
+index 0000000..7798046
+--- /dev/null
++++ b/server/kernel/src/runtime_config/sections/record_labels.rs
+@@ -0,0 +1,164 @@
++//! Shared display aliases. Provider snapshots and embedded tags stay unchanged.
++use super::{Section, validation};
++use crate::runtime_config::error::ConfigError;
++use serde::{Deserialize, Serialize};
++use std::collections::{BTreeMap, HashSet};
++use unicode_normalization::UnicodeNormalization;
++use utoipa::ToSchema;
++
++/// One approved alternative name for a record label.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
++pub struct RecordLabelAlias {
++    /// Name supplied by the release metadata.
++    pub source: String,
++    /// Shared display name.
++    pub target: String,
++}
++
++/// Record-label identities shared by native pages and connected players.
++#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
++#[serde(default)]
++pub struct RecordLabelSettings {
++    /// Explicit identities only; a suffix such as Records is never proof.
++    pub aliases: Vec<RecordLabelAlias>,
++}
++
++fn clean(name: &str) -> String {
++    name.nfc()
++        .collect::<String>()
++        .split_whitespace()
++        .collect::<Vec<_>>()
++        .join(" ")
++}
++fn key(name: &str) -> String {
++    clean(name).to_lowercase()
++}
++
++impl RecordLabelSettings {
++    /// Resolve approved alias chains and deduplicate joint label credits.
++    pub fn canonical_names(&self, names: &[String]) -> Vec<String> {
++        let aliases: BTreeMap<String, String> = self
++            .aliases
++            .iter()
++            .map(|alias| (key(&alias.source), clean(&alias.target)))
++            .collect();
++        let mut seen = HashSet::new();
++        names
++            .iter()
++            .filter_map(|name| {
++                let original = clean(name);
++                let mut current = original.clone();
++                let mut visited = HashSet::new();
++                while let Some(next) = aliases.get(&key(&current)) {
++                    if key(next) == key(&current) {
++                        current = next.clone();
++                        break;
++                    }
++                    if !visited.insert(key(&current)) {
++                        current = original;
++                        break;
++                    }
++                    current = next.clone();
++                }
++                (!current.is_empty() && seen.insert(key(&current))).then_some(current)
++            })
++            .collect()
++    }
++}
++
++impl Section for RecordLabelSettings {
++    const KEY: &'static str = "record_label_settings";
++    fn validate(&self) -> Result<(), ConfigError> {
++        let bad = |reason: &str| validation(Self::KEY, "aliases", reason.to_owned());
++        if self.aliases.len() > 1000 {
++            return Err(bad("at most 1000 aliases are allowed"));
++        }
++        let mut sources = BTreeMap::new();
++        for alias in &self.aliases {
++            for name in [&alias.source, &alias.target] {
++                if clean(name).is_empty() || name.len() > 256 || name.chars().any(char::is_control)
++                {
++                    return Err(bad(
++                        "label names must contain 1 to 256 bytes without control characters",
++                    ));
++                }
++            }
++            if sources
++                .insert(key(&alias.source), key(&alias.target))
++                .is_some()
++            {
++                return Err(bad("each source name may appear only once"));
++            }
++        }
++        for source in sources.keys() {
++            let mut current = source;
++            let mut visited = HashSet::new();
++            while let Some(next) = sources.get(current) {
++                if next == current {
++                    break;
++                }
++                if !visited.insert(current) {
++                    return Err(bad("alias cycles are not allowed"));
++                }
++                current = next;
++            }
++        }
++        Ok(())
++    }
++    fn normalize(&mut self) {
++        for alias in &mut self.aliases {
++            alias.source = clean(&alias.source);
++            alias.target = clean(&alias.target);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn record_label_aliases_resolve_chains_without_merging_unapproved_names() {
++        let settings = RecordLabelSettings {
++            aliases: vec![
++                RecordLabelAlias {
++                    source: "Token Records".into(),
++                    target: "Token".into(),
++                },
++                RecordLabelAlias {
++                    source: "Token Recordings".into(),
++                    target: "Token Records".into(),
++                },
++            ],
++        };
++        assert!(settings.validate().is_ok());
++        assert_eq!(
++            settings.canonical_names(&[
++                " TOKEN  Records ".into(),
++                "Token".into(),
++                "Token Recordings".into(),
++                "Other Records".into(),
++                "A & B / Records".into()
++            ]),
++            vec!["Token", "Other Records", "A & B / Records"]
++        );
++        // Removing the registry restores the original metadata immediately.
++        assert_eq!(
++            RecordLabelSettings::default().canonical_names(&["Token Records".into()]),
++            vec!["Token Records"]
++        );
++    }
++    #[test]
++    fn record_label_aliases_reject_cycles_and_conflicting_sources() {
++        let alias = |source: &str, target: &str| RecordLabelAlias {
++            source: source.into(),
++            target: target.into(),
++        };
++        for aliases in [
++            vec![alias("A", "B"), alias("B", "A")],
++            vec![alias("A", "B"), alias(" a ", "C")],
++            vec![alias(" ", "A")],
++        ] {
++            assert!(RecordLabelSettings { aliases }.validate().is_err());
++        }
++    }
++}
+diff --git a/server/src/settings/registry.rs b/server/src/settings/registry.rs
+index 7cc8de2..5621074 100644
+--- a/server/src/settings/registry.rs
++++ b/server/src/settings/registry.rs
+@@ -25,7 +25,7 @@ use droppedneedle_kernel::runtime_config::secret_sections::{
+ use droppedneedle_kernel::runtime_config::sections::{
+     AppConnect, Backups, ConnectApps, DeemixConnection, EditionPreferences, FilesystemWatcher,
+     GetIt, ImportFolder, ListenBrainzSettings, LyricsSettings, PlainSection, PublicAddress,
+-    SecuritySettings, SoundAnalysisSettings, UserPreferences, WantedWatcher,
++    RecordLabelSettings, SecuritySettings, SoundAnalysisSettings, UserPreferences, WantedWatcher,
+ };
+ use droppedneedle_kernel::runtime_config::settings_error::SettingsError;
+ use droppedneedle_kernel::runtime_config::{Masked, SecretSection, Section};
+@@ -188,6 +188,12 @@ macro_rules! section_routes {
+ }
+ 
+ section_routes! {
++    plain RecordLabelSettings at "/api/v3/settings/record-labels", read admin, write admin {
++        get get_record_label_settings: "Read shared record label aliases." => "Record label aliases";
++        put put_record_label_settings: "Save shared record label aliases without changing music files." => "Saved aliases",
++            (status = 400, description = "An alias is invalid, duplicated or cyclic");
++    }
++
+     plain UserPreferences at "/api/v3/settings/preferences", read admin, write admin {
+         get get_preferences: "Read the release-type filters."
+             => "Release-type filters";
+diff --git a/server/tests/compat/compat_library_journeys.rs b/server/tests/compat/compat_library_journeys.rs
+index a8c4e32..242d993 100644
+--- a/server/tests/compat/compat_library_journeys.rs
++++ b/server/tests/compat/compat_library_journeys.rs
+@@ -4631,3 +4631,105 @@ async fn app_stars_are_taste_and_the_set_reaches_its_owners_apps() {
+     );
+     rig.stop().await;
+ }
++
++/// One saved alias is shared by independent app protocols, is live on cached
++/// release metadata, applies to later releases, and can be removed without retagging.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn record_label_aliases_are_shared_live_and_reversible() {
++    let rig = CompatApp::start("compat-record-label-aliases").await;
++    let (_, album, _) = catalog_ids(&rig, "Radiohead/OK Computer/01 Airbag.flac");
++    let release = "11111111-2222-4333-8444-555555555555";
++    rig.app.seed_with(
++        "INSERT INTO local_album_external_identities (local_album_id, provider, release_group_mbid, release_mbid, decision_source, selected_at) VALUES (?1, 'musicbrainz', ?2, ?2, 'manual', 1) ON CONFLICT (local_album_id, provider) DO UPDATE SET release_mbid=excluded.release_mbid, decision_source='manual'",
++        [album.as_str(), release]
++    ).await;
++    rig.app.seed_with(
++        r#"INSERT INTO library_management_metadata_snapshots (id,provider,entity_kind,entity_id,input_hash,canonical_payload_json,payload_sha256,fetched_at) VALUES ('shared-label-test','musicbrainz','release',?1,'0000000000000000000000000000000000000000000000000000000000000000','{"labels":["Token Records","Token","A & B / Records"]}','0000000000000000000000000000000000000000000000000000000000000000',1)"#,
++        [release]
++    ).await;
++    let admin = rig.app.login_admin().await;
++    let admin_headers = [("authorization", admin.as_str())];
++    let route = "/api/v3/settings/record-labels";
++    let body = json!({"aliases":[{"source":"Token Records","target":"Token"}]});
++    let (status, _) = rig.app.call("PUT", route, &[], Some(body.clone())).await;
++    assert_eq!(status, StatusCode::UNAUTHORIZED);
++    let player = rig.app.login_user(PLAYER).await;
++    let (status, _) = rig
++        .app
++        .call(
++            "PUT",
++            route,
++            &[("authorization", player.authorization.as_str())],
++            Some(body.clone()),
++        )
++        .await;
++    assert_eq!(status, StatusCode::FORBIDDEN);
++    let (status, saved) = rig
++        .app
++        .call("PUT", route, &admin_headers, Some(body.clone()))
++        .await;
++    assert_eq!(status, StatusCode::OK, "{saved}");
++    assert_eq!(saved, body);
++    let (_, kept) = rig.app.call("GET", route, &admin_headers, None).await;
++    assert_eq!(kept, body);
++    let auth = rig.subsonic_auth("shared-label-client");
++    let (_, subsonic) = rig
++        .app
++        .call(
++            "GET",
++            &rest(&format!("getAlbum?id=al-{album}"), &auth),
++            &[],
++            None,
++        )
++        .await;
++    assert_eq!(
++        subsonic["subsonic-response"]["album"]["recordLabels"],
++        json!([{"name":"Token"},{"name":"A & B / Records"}])
++    );
++    let jf = rig.jellyfin_auth();
++    let jf_headers = [("X-Emby-Authorization", jf.as_str())];
++    let (_, list) = rig
++        .app
++        .call(
++            "GET",
++            "/jellyfin/Items?IncludeItemTypes=MusicAlbum&Recursive=true",
++            &jf_headers,
++            None,
++        )
++        .await;
++    let item = named(&list["Items"], "Name", "OK Computer");
++    assert_eq!(
++        item["Studios"],
++        json!([{"Name":"Token"},{"Name":"A & B / Records"}])
++    );
++    let item_id = item["Id"].as_str().expect("Jellyfin album id");
++    let (_, detail) = rig
++        .app
++        .call(
++            "GET",
++            &format!("/jellyfin/Items/{item_id}"),
++            &jf_headers,
++            None,
++        )
++        .await;
++    assert_eq!(detail["Studios"], item["Studios"]);
++    let (status, _) = rig
++        .app
++        .call("PUT", route, &admin_headers, Some(json!({"aliases":[]})))
++        .await;
++    assert_eq!(status, StatusCode::OK);
++    let (_, restored) = rig
++        .app
++        .call(
++            "GET",
++            &rest(&format!("getAlbum?id=al-{album}"), &auth),
++            &[],
++            None,
++        )
++        .await;
++    assert_eq!(
++        restored["subsonic-response"]["album"]["recordLabels"],
++        json!([{"name":"Token Records"},{"name":"Token"},{"name":"A & B / Records"}])
++    );
++    rig.stop().await;
++}
