@@ -698,3 +698,236 @@ index 7cc8de2..5621074 100644
      plain UserPreferences at "/api/v3/settings/preferences", read admin, write admin {
          get get_preferences: "Read the release-type filters."
              => "Release-type filters";
+diff --git a/server/openapi/openapi.json b/server/openapi/openapi.json
+--- a/server/openapi/openapi.json
++++ b/server/openapi/openapi.json
+@@ -40084,6 +40084,80 @@
+           },
+           "400": {
+             "description": "An entry is not an address, or there are more than eight",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "session": [
++              "admin"
++            ]
++          }
++        ]
++      }
++    },
++    "/api/v3/settings/record-labels": {
++      "get": {
++        "tags": [
++          "settings"
++        ],
++        "summary": "Read shared record label aliases.",
++        "operationId": "get_record_label_settings",
++        "responses": {
++          "200": {
++            "description": "Record label aliases",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/RecordLabelSettings"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "session": [
++              "admin"
++            ]
++          }
++        ]
++      },
++      "put": {
++        "tags": [
++          "settings"
++        ],
++        "summary": "Save shared record label aliases without changing music files.",
++        "operationId": "put_record_label_settings",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/RecordLabelSettings"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Saved aliases",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/RecordLabelSettings"
++                }
++              }
++            }
++          },
++          "400": {
++            "description": "An alias is invalid, duplicated or cyclic",
+             "content": {
+               "application/json": {
+                 "schema": {
+@@ -72706,6 +72780,38 @@
+           "custom"
+         ]
+       },
++      "RecordLabelAlias": {
++        "type": "object",
++        "description": "One approved alternative name for a record label.",
++        "required": [
++          "source",
++          "target"
++        ],
++        "properties": {
++          "source": {
++            "type": "string",
++            "description": "Name supplied by the release metadata."
++          },
++          "target": {
++            "type": "string",
++            "description": "Shared display name."
++          }
++        }
++      },
++      "RecordLabelSettings": {
++        "type": "object",
++        "description": "Record-label identities shared by native pages and connected players.",
++        "properties": {
++          "aliases": {
++            "type": "array",
++            "items": {
++              "$ref": "#/components/schemas/RecordLabelAlias"
++            },
++            "description": "Explicit identities only; a suffix such as Records is never proof.",
++            "default": []
++          }
++        }
++      },
+       "RecordingPopularity": {
+         "type": "object",
+         "description": "One recording's ListenBrainz counts.",
+diff --git a/frontend/src/lib/api/v3/openapi.d.ts b/frontend/src/lib/api/v3/openapi.d.ts
+--- a/frontend/src/lib/api/v3/openapi.d.ts
++++ b/frontend/src/lib/api/v3/openapi.d.ts
+@@ -10780,6 +10780,24 @@
+          *     check accepts a change from a page at one of them.
+          */
+         put: operations["put_public_address"];
++        post?: never;
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
++    "/api/v3/settings/record-labels": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        /** Read shared record label aliases. */
++        get: operations["get_record_label_settings"];
++        /** Save shared record label aliases without changing music files. */
++        put: operations["put_record_label_settings"];
+         post?: never;
+         delete?: never;
+         options?: never;
+@@ -25234,6 +25252,21 @@
+          * @enum {string}
+          */
+         RecipeQuality: "below_192" | "192_255" | "256_319" | "320_plus" | "cd" | "24_48" | "24_96" | "24_192" | "hi_res" | "custom";
++        /** @description One approved alternative name for a record label. */
++        RecordLabelAlias: {
++            /** @description Name supplied by the release metadata. */
++            source: string;
++            /** @description Shared display name. */
++            target: string;
++        };
++        /** @description Record-label identities shared by native pages and connected players. */
++        RecordLabelSettings: {
++            /**
++             * @description Explicit identities only; a suffix such as Records is never proof.
++             * @default []
++             */
++            aliases: components["schemas"]["RecordLabelAlias"][];
++        };
+         /** @description One recording's ListenBrainz counts. */
+         RecordingPopularity: {
+             /**
+@@ -58528,6 +58561,59 @@
+             };
+         };
+     };
++    get_record_label_settings: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            /** @description Record label aliases */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["RecordLabelSettings"];
++                };
++            };
++        };
++    };
++    put_record_label_settings: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody: {
++            content: {
++                "application/json": components["schemas"]["RecordLabelSettings"];
++            };
++        };
++        responses: {
++            /** @description Saved aliases */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["RecordLabelSettings"];
++                };
++            };
++            /** @description An alias is invalid, duplicated or cyclic */
++            400: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["ErrorEnvelope"];
++                };
++            };
++        };
++    };
+     get_security: {
+         parameters: {
+             query?: never;

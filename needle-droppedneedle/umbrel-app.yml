@@ -28,7 +28,7 @@ environment:
     note: Completed slskd downloads as seen inside DroppedNeedle. Must match slskd's completed folder.
 category: media
 name: DroppedNeedle
-version: "3.4.0-labels.1"
+version: "3.4.0-labels.2"
 tagline: Request, discover, and play your music
 description: >-
   Connect a running slskd in Settings > Download Client using its internal URL
@@ -47,13 +47,15 @@ description: >-
   and file completed downloads, discover albums, and play your library.
   slskd is a separate optional app so an existing installation can be reused.
 releaseNotes: >-
-  Upgrade to DroppedNeedle 3.4.0 with the rebuilt Library Management workspace,
-  keyless album information, playlist folders, smart playlists, share links and
-  download reliability fixes. Retains record-label browsing for OpenSubsonic
-  clients and the WAV filename fix. This release migrates the database from
-  schema 189 to 202 and takes a pre-upgrade backup. Downgrading requires
-  restoring the matching backup. Last.fm now provides scrobbling only. ARM64
-  and AMD64 builds run label, WAV naming and version tests plus a startup check.
+  Adds shared record-label aliases under Settings > Library. Save a label's
+  alternative name once and use its canonical name in DroppedNeedle,
+  OpenSubsonic and Jellyfin clients, for existing and future albums.
+  Music files and provider snapshots stay unchanged. Removing an alias restores
+  the original name. Refresh connected apps after editing aliases.
+  Retains the record-label and WAV naming fixes. Both ARM64 and AMD64 builds
+  pass alias identity, cross-protocol permission and undo tests, frontend checks,
+  and a startup health check. No database schema migration is required.
+
 developer: DroppedNeedle
 website: https://droppedneedle.com
 dependencies: []
