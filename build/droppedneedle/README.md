@@ -23,10 +23,10 @@ upstream version comparison tests, and builds the server. Each resulting image
 must pass its startup health check before publication. The final image index
 is published only after both architectures succeed.
 
-`COMMIT_TAG` uses `v3.4.0+needle.labels.1`: build metadata identifies our patch
+`COMMIT_TAG` uses `v3.4.0+needle.labels.4`: build metadata identifies our patch
 without marking 3.4.0 as a prerelease. Upstream's version checker ignores build
 metadata, so it still reports a future upstream release correctly. Docker tags
-cannot contain `+`; the registry tag and Umbrel package use `3.4.0-labels.1`.
+cannot contain `+`; the registry tag and Umbrel package use `3.4.0-labels.4`.
 
 ## Updating
 
@@ -73,9 +73,9 @@ contract files are included with the image's source notices.
 
 ## Canonical genre browsing
 
-The labels.3 build merges spelling and punctuation variants in genre browsing,
+The labels.4 build merges spelling and punctuation variants in genre browsing,
 using MusicBrainz's genre vocabulary. Hip Hop and Hip-Hop share one entry;
-semicolon and slash lists become separate genres. Electro, Electronica,
+semicolon, comma and slash lists become separate genres. Electro, Electronica,
 Electronic, House and Deep House remain distinct. Acronyms retain their casing.
 Track and album counts deduplicate membership, and genre filters resolve every
 original spelling. Original tags, indexed metadata and music files stay intact;

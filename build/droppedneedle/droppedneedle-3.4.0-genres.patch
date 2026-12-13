@@ -1,13 +1,13 @@
 diff --git a/server/catalog/src/local/genres.rs b/server/catalog/src/local/genres.rs
 new file mode 100644
-index 0000000..2154ae2
+index 0000000..10ca59b
 --- /dev/null
 +++ b/server/catalog/src/local/genres.rs
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,88 @@
 +//! Canonical genre browsing over original indexed tags. Nothing is written:
 +//! counts deduplicate tracks/albums and filters keep every original spelling.
 +
-+use std::collections::{BTreeMap, BTreeSet};
++use std::collections::{BTreeMap, BTreeSet, HashMap};
 +
 +use droppedneedle_kernel::db::fold_text;
 +use droppedneedle_library::management::genre::browse_names;
@@ -25,10 +25,14 @@ index 0000000..2154ae2
 +
 +pub(super) fn count_genres(rows: impl IntoIterator<Item = (String, String, String, String)>) -> Vec<GenreRecord> {
 +    let mut buckets: BTreeMap<String, Bucket> = BTreeMap::new();
++    let mut normalized: HashMap<String, Vec<String>> = HashMap::new();
 +    for (track, album, original, original_key) in rows {
-+        for name in browse_names(&[original]) {
++        // A library repeats the same few hundred spellings across thousands
++        // of tracks; resolve each spelling once per catalog revision.
++        let names = normalized.entry(original).or_insert_with_key(|value| browse_names(std::slice::from_ref(value)));
++        for name in names.iter() {
 +            let bucket = buckets.entry(fold_text(&name)).or_default();
-+            bucket.name = name;
++            bucket.name = name.clone();
 +            bucket.tracks.insert(track.clone());
 +            bucket.albums.insert(album.clone());
 +            bucket.originals.insert(original_key.clone());
@@ -307,6 +311,19 @@ index 2cedd46..387853b 100644
          })
          .await
      }
+diff --git a/server/catalog/src/local/store.rs b/server/catalog/src/local/store.rs
+index 040cfad..1b4fa18 100644
+--- a/server/catalog/src/local/store.rs
++++ b/server/catalog/src/local/store.rs
+@@ -437,7 +437,7 @@ impl LocalCatalog {
+                 return Ok(genres.clone());
+             }
+         }
+-        let counted = self.read("library.genres", count).await?;
++        let counted = self.read_long("library.genres", count).await?;
+         let mut memo = self
+             .totals
+             .lock()
 diff --git a/server/catalog/src/local/stores.rs b/server/catalog/src/local/stores.rs
 index 8c6ed52..271e60f 100644
 --- a/server/catalog/src/local/stores.rs
@@ -321,10 +338,10 @@ index 8c6ed52..271e60f 100644
  
  /// One decade with its album count.
 diff --git a/server/library/src/management/genre.rs b/server/library/src/management/genre.rs
-index c11bc6b..87b4398 100644
+index c11bc6b..c1869a8 100644
 --- a/server/library/src/management/genre.rs
 +++ b/server/library/src/management/genre.rs
-@@ -29,6 +29,69 @@ use droppedneedle_kernel::runtime_config::sections::{
+@@ -29,6 +29,71 @@ use droppedneedle_kernel::runtime_config::sections::{
  /// without their ancestors).
  const VOCABULARY: &str = include_str!("assets/genres.json");
  
@@ -344,11 +361,12 @@ index c11bc6b..87b4398 100644
 +    });
 +    let settings = GenreManagementSettings::default();
 +    let mut seen = HashSet::new();
-+    values.iter().flat_map(|value| value.split([';', '/', '\0']))
++    values.iter().flat_map(|value| value.trim().trim_start_matches('[').trim_end_matches(']').split([';', '/', ',', '\0']))
 +        .filter_map(|part| {
 +            let mut key = canonical_key(part, &settings)?;
 +            key = match key.as_str() {
-+                "hiphop" | "hip-hip" => "hip hop".to_owned(),
++                "hiphop" | "hip-hip" | "rap" | "hip hop rap" | "general hip-hop" | "rap & hip-hop" => "hip hop".to_owned(),
++                "instrumentalhiphop" => "instrumental hip hop".to_owned(),
 +                "rhythm and blues" | "rhythm & blues" => "r&b".to_owned(),
 +                _ => key,
 +            };
@@ -357,6 +375,7 @@ index c11bc6b..87b4398 100644
 +            }
 +            let display = match key.as_str() {
 +                "hip hop" => "Hip-Hop".to_owned(),
++                "drum and bass" => "Drum & Bass".to_owned(),
 +                _ => genre_title(&key),
 +            };
 +            seen.insert(fold(&display)).then_some(display)
@@ -383,9 +402,9 @@ index c11bc6b..87b4398 100644
 +
 +    #[test]
 +    fn genre_browsing_merges_aliases_and_splits_compounds_without_collapsing_styles() {
-+        let raw = ["Hip Hop", "HIP-HOP", "hiphop", "hip-hip", "Electronic; Techno", "Techno/House", "ELECTRO", "electronica", "Deep House", "R&B", "synth pop", "Synth-Pop", "IDM", "drum & bass"];
++        let raw = ["Hip Hop", "HIP-HOP", "hiphop", "hip-hip", "Electronic; Techno", "Techno/House", "ELECTRO", "electronica", "Deep House", "R&B", "synth pop", "Synth-Pop", "IDM", "drum & bass", "[Hip-Hop/Rap]", "Electronic, Techno"];
 +        let names = browse_names(&raw.map(str::to_owned));
-+        assert_eq!(names, ["Hip-Hop", "Electronic", "Techno", "House", "Electro", "Electronica", "Deep House", "R&B", "Synth-Pop", "IDM", "Drum And Bass"]);
++        assert_eq!(names, ["Hip-Hop", "Electronic", "Techno", "House", "Electro", "Electronica", "Deep House", "R&B", "Synth-Pop", "IDM", "Drum & Bass"]);
 +        assert_eq!(browse_names(&names), names);
 +        assert!(browse_names(&[" ; / ".to_owned()]).is_empty());
 +    }
@@ -395,10 +414,10 @@ index c11bc6b..87b4398 100644
  #[derive(Debug, Clone, PartialEq, Eq)]
  pub struct Candidate {
 diff --git a/server/tests/compat/compat_library_journeys.rs b/server/tests/compat/compat_library_journeys.rs
-index 242d993..36810a1 100644
+index 242d993..fbbc528 100644
 --- a/server/tests/compat/compat_library_journeys.rs
 +++ b/server/tests/compat/compat_library_journeys.rs
-@@ -4733,3 +4733,55 @@ async fn record_label_aliases_are_shared_live_and_reversible() {
+@@ -4733,3 +4733,56 @@ async fn record_label_aliases_are_shared_live_and_reversible() {
      );
      rig.stop().await;
  }
@@ -438,6 +457,7 @@ index 242d993..36810a1 100644
 +    assert!(!genres.iter().any(|g| g["value"].as_str().is_some_and(|s| s.contains(';') || s.contains('/'))), "{list}");
 +    for (genre, expected) in [("Hip-Hop", 2), ("Hip%20Hop", 2), ("Electronic", 1), ("Techno", 2), ("House", 1), ("Ambient", 1), ("Dream%20%22Pop%22", 1), ("DoesNotExist", 0)] {
 +        let (_, songs) = rig.app.call("GET", &rest(&format!("getSongsByGenre?genre={genre}&count=100"), &auth), &[], None).await;
++        assert_eq!(songs["subsonic-response"]["status"], "ok", "{songs}");
 +        let count = songs["subsonic-response"]["songsByGenre"]["song"].as_array().map_or(0, Vec::len);
 +        assert_eq!(count, expected, "{genre}: {songs}");
 +        let (_, albums) = rig.app.call("GET", &rest(&format!("getAlbumList2?type=byGenre&genre={genre}&size=100"), &auth), &[], None).await;
