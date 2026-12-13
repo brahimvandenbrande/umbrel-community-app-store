@@ -70,3 +70,18 @@ rejected. The image build tests alias identity rules and a production-builder
 journey covering admin permissions, persistence, both player protocols and undo.
 The web UI is rebuilt against the server-generated API contract; both generated
 contract files are included with the image's source notices.
+
+## Canonical genre browsing
+
+The labels.3 build merges spelling and punctuation variants in genre browsing,
+using MusicBrainz's genre vocabulary. Hip Hop and Hip-Hop share one entry;
+semicolon and slash lists become separate genres. Electro, Electronica,
+Electronic, House and Deep House remain distinct. Acronyms retain their casing.
+Track and album counts deduplicate membership, and genre filters resolve every
+original spelling. Original tags, indexed metadata and music files stay intact;
+no database migration or file rescan is needed. Rolling back the image restores
+the original presentation. Clients must refresh their cached genre lists.
+
+The build checks normalization and unique counts, then exercises Subsonic genre
+lists, song and album filters, native library filters, legacy tag fallback and
+unchanged files through the production application.

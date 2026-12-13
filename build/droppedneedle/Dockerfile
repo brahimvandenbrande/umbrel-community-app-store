@@ -35,6 +35,19 @@ RUN git apply --check /tmp/label-aliases.patch && git apply /tmp/label-aliases.p
       -p droppedneedle --test compat record_label_aliases_are_shared_live_and_reversible \
     && /src/server/target/local/droppedneedle --print-openapi > /src/openapi.json
 
+# Normalize genre browsing without rewriting indexed tags or music files.
+COPY droppedneedle-3.4.0-genres.patch /tmp/genres.patch
+RUN git apply --check /tmp/genres.patch && git apply /tmp/genres.patch \
+    && cargo fmt --all \
+    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle-library genre_browsing --lib \
+    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle-catalog genre_browsing --lib \
+    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging \
+    && cargo build --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --bin droppedneedle
+
 FROM node:26.14.0-bookworm-slim AS frontend
 WORKDIR /app/frontend
 COPY --from=build /src/frontend/package.json /src/frontend/pnpm-lock.yaml /src/frontend/pnpm-workspace.yaml /src/frontend/.npmrc ./
