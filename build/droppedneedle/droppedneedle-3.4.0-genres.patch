@@ -338,10 +338,10 @@ index 8c6ed52..271e60f 100644
  
  /// One decade with its album count.
 diff --git a/server/library/src/management/genre.rs b/server/library/src/management/genre.rs
-index c11bc6b..c1869a8 100644
+index c11bc6b..d552465 100644
 --- a/server/library/src/management/genre.rs
 +++ b/server/library/src/management/genre.rs
-@@ -29,6 +29,71 @@ use droppedneedle_kernel::runtime_config::sections::{
+@@ -29,6 +29,75 @@ use droppedneedle_kernel::runtime_config::sections::{
  /// without their ancestors).
  const VOCABULARY: &str = include_str!("assets/genres.json");
  
@@ -361,7 +361,11 @@ index c11bc6b..c1869a8 100644
 +    });
 +    let settings = GenreManagementSettings::default();
 +    let mut seen = HashSet::new();
-+    values.iter().flat_map(|value| value.trim().trim_start_matches('[').trim_end_matches(']').split([';', '/', ',', '\0']))
++    values.iter().flat_map(|value| {
++        let trimmed = value.trim();
++        let unwrapped = trimmed.strip_prefix('[').and_then(|value| value.strip_suffix(']')).unwrap_or(trimmed);
++        unwrapped.split([';', '/', ',', '\0'])
++    })
 +        .filter_map(|part| {
 +            let mut key = canonical_key(part, &settings)?;
 +            key = match key.as_str() {
