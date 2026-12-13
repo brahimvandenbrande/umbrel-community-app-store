@@ -1,3 +1,28 @@
+diff --git a/docs/connect-your-app.md b/docs/connect-your-app.md
+index 341d068..e4285a4 100644
+--- a/docs/connect-your-app.md
++++ b/docs/connect-your-app.md
+@@ -12,6 +12,7 @@ DroppedNeedle answers the OpenSubsonic and Jellyfin APIs, so music apps can play
+ - [Signing in from the browser](#signing-in-from-the-browser)
+ - [What apps get](#what-apps-get)
+ - [Share links](#share-links)
++- [Genre browsing](#genre-browsing)
+ 
+ ## Before you start
+ 
+@@ -118,3 +119,12 @@ Records from every label or combine similar names automatically. Alias chains
+ are supported; cycles and duplicate source names are refused. Removing an alias
+ restores the provider's original name. Neither provider snapshots nor music files
+ are changed. These rules are separate from Library Management's tag-writing rules.
++
++## Genre browsing
++
++Genre lists combine known spelling and punctuation variants, so Hip Hop and
++Hip-Hop appear once. Semicolon, comma and slash lists contribute to each genre
++separately. Counts include each track and album once per genre, and filters find
++all original spellings. Distinct styles such as Electro, Electronica,
++Electronic, House and Deep House stay separate. Original tags and music files
++are unchanged. Refresh your player's library to replace cached genre names.
 diff --git a/server/catalog/src/local/genres.rs b/server/catalog/src/local/genres.rs
 new file mode 100644
 index 0000000..10ca59b
@@ -225,7 +250,7 @@ index f04b808..82963e0 100644
              self.remembered(
                  "player.albums.count",
 diff --git a/server/catalog/src/local/sql.rs b/server/catalog/src/local/sql.rs
-index 970fe8e..bad78bc 100644
+index 970fe8e..9c43041 100644
 --- a/server/catalog/src/local/sql.rs
 +++ b/server/catalog/src/local/sql.rs
 @@ -532,8 +532,8 @@ droppedneedle_kernel::sql! {
@@ -239,7 +264,7 @@ index 970fe8e..bad78bc 100644
          AND (? IS NULL OR (instr(?, ',' || LOWER(" + (track_codec!("t")) + ") || ',') > 0) = ?) \
          AND (? IS NULL OR " + (rated_within!("track", "t.id")) + ")";
      /// A live track `t`: indexed, on a live album.
-@@ -642,19 +642,15 @@ droppedneedle_kernel::sql! {
+@@ -642,19 +642,21 @@ droppedneedle_kernel::sql! {
      /// Which of some artists lead or are credited on a live album with
      /// indexed tracks and art of its own.
      family ARTIST_ART_IN = artist_art_in;
@@ -264,10 +289,16 @@ index 970fe8e..bad78bc 100644
 -        GROUP BY g.folded ORDER BY track_count DESC, name ASC";
 +        WHERE " + LIVE_TRACK + " AND t.genre_folded IS NOT NULL AND t.genre_folded != '' \
 +        AND NOT EXISTS (SELECT 1 FROM local_track_genres g WHERE g.local_track_id = t.id)";
++    pub(crate) row GenreMembershipRow for [GENRES] {
++        track_id: String,
++        album_id: String,
++        name: String,
++        folded_name: String,
++    }
      /// The newest imports.
      pub(crate) NEWEST_TRACKS = "SELECT " + TRACK_COLUMNS + " " + TRACK_JOINS
          + " WHERE " + LIVE_TRACK + " ORDER BY t.imported_at DESC, t.id ASC LIMIT ?";
-@@ -1155,7 +1151,7 @@ droppedneedle_kernel::sql! {
+@@ -1155,7 +1157,7 @@ droppedneedle_kernel::sql! {
      family PLAYER_TRACKS_OF_RECORDINGS = player_tracks_of_recordings;
      /// One genre on track `t`, folded: the genre twice.
      pub(crate) fragment TRACK_GENRE_MATCH = "(EXISTS (SELECT 1 FROM local_track_genres g \
@@ -277,7 +308,7 @@ index 970fe8e..bad78bc 100644
      /// one of them is set, each skipped when its first bind is NULL: the
      /// credited artists as a JSON list twice, the genre three times, the
 diff --git a/server/catalog/src/local/sqlite.rs b/server/catalog/src/local/sqlite.rs
-index 2cedd46..387853b 100644
+index 2cedd46..68ccc61 100644
 --- a/server/catalog/src/local/sqlite.rs
 +++ b/server/catalog/src/local/sqlite.rs
 @@ -1068,10 +1068,7 @@ impl LocalCatalog {
@@ -292,7 +323,7 @@ index 2cedd46..387853b 100644
          let filter_values = track_filter_values(
              search.as_ref(),
              pattern.as_deref(),
-@@ -1335,14 +1332,10 @@ impl LocalCatalog {
+@@ -1335,14 +1332,11 @@ impl LocalCatalog {
      /// catalog revision.
      pub async fn genres(&self) -> Result<Vec<GenreRecord>, StoreError> {
          self.genres_cached(|conn| {
@@ -305,7 +336,8 @@ index 2cedd46..387853b 100644
 -                })
 -            })
 +            let memberships = rows(conn, sql::GENRES.text(), &[], |row| {
-+                Ok((row.get("track_id")?, row.get("album_id")?, row.get("name")?, row.get("folded_name")?))
++                let row = sql::GenreMembershipRow::read(row)?;
++                Ok((row.track_id, row.album_id, row.name, row.folded_name))
 +            })?;
 +            Ok(super::genres::count_genres(memberships))
          })
@@ -338,27 +370,16 @@ index 8c6ed52..271e60f 100644
  
  /// One decade with its album count.
 diff --git a/server/library/src/management/genre.rs b/server/library/src/management/genre.rs
-index c11bc6b..d552465 100644
+index c11bc6b..2c1b5fe 100644
 --- a/server/library/src/management/genre.rs
 +++ b/server/library/src/management/genre.rs
-@@ -29,6 +29,75 @@ use droppedneedle_kernel::runtime_config::sections::{
+@@ -29,6 +29,64 @@ use droppedneedle_kernel::runtime_config::sections::{
  /// without their ancestors).
  const VOCABULARY: &str = include_str!("assets/genres.json");
  
 +/// A read-only genre vocabulary for connected players. Keep styles separate;
 +/// only known aliases and unambiguous punctuation variants share a name.
 +pub fn browse_names(values: &[String]) -> Vec<String> {
-+    static SPELLINGS: OnceLock<HashMap<String, Option<String>>> = OnceLock::new();
-+    let spellings = SPELLINGS.get_or_init(|| {
-+        let mut names: HashMap<String, Option<String>> = HashMap::new();
-+        for name in vocabulary().display.keys() {
-+            let key = punctuation_key(name);
-+            names.entry(key).and_modify(|previous| {
-+                if previous.as_deref() != Some(name.as_str()) { *previous = None; }
-+            }).or_insert_with(|| Some(name.clone()));
-+        }
-+        names
-+    });
 +    let settings = GenreManagementSettings::default();
 +    let mut seen = HashSet::new();
 +    values.iter().flat_map(|value| {
@@ -369,12 +390,12 @@ index c11bc6b..d552465 100644
 +        .filter_map(|part| {
 +            let mut key = canonical_key(part, &settings)?;
 +            key = match key.as_str() {
-+                "hiphop" | "hip-hip" | "rap" | "hip hop rap" | "general hip-hop" | "rap & hip-hop" => "hip hop".to_owned(),
++                "hiphop" | "hip-hip" => "hip hop".to_owned(),
 +                "instrumentalhiphop" => "instrumental hip hop".to_owned(),
 +                "rhythm and blues" | "rhythm & blues" => "r&b".to_owned(),
 +                _ => key,
 +            };
-+            if let Some(Some(known)) = spellings.get(&punctuation_key(&key)) {
++            if let Some(Some(known)) = vocabulary().spellings.get(&punctuation_key(&key)) {
 +                key = known.clone();
 +            }
 +            let display = match key.as_str() {
@@ -408,7 +429,7 @@ index c11bc6b..d552465 100644
 +    fn genre_browsing_merges_aliases_and_splits_compounds_without_collapsing_styles() {
 +        let raw = ["Hip Hop", "HIP-HOP", "hiphop", "hip-hip", "Electronic; Techno", "Techno/House", "ELECTRO", "electronica", "Deep House", "R&B", "synth pop", "Synth-Pop", "IDM", "drum & bass", "[Hip-Hop/Rap]", "Electronic, Techno"];
 +        let names = browse_names(&raw.map(str::to_owned));
-+        assert_eq!(names, ["Hip-Hop", "Electronic", "Techno", "House", "Electro", "Electronica", "Deep House", "R&B", "Synth-Pop", "IDM", "Drum & Bass"]);
++        assert_eq!(names, ["Hip-Hop", "Electronic", "Techno", "House", "Electro", "Electronica", "Deep House", "R&B", "Synth-Pop", "IDM", "Drum & Bass", "Rap"]);
 +        assert_eq!(browse_names(&names), names);
 +        assert!(browse_names(&[" ; / ".to_owned()]).is_empty());
 +    }
@@ -417,6 +438,40 @@ index c11bc6b..d552465 100644
  /// A genre a source suggests.
  #[derive(Debug, Clone, PartialEq, Eq)]
  pub struct Candidate {
+@@ -68,13 +126,14 @@ pub struct Projection {
+ struct Vocabulary {
+     display: HashMap<String, String>,
+     aliases: HashMap<String, String>,
++    spellings: HashMap<String, Option<String>>,
+ }
+ 
+ fn vocabulary() -> &'static Vocabulary {
+     static VOCAB: OnceLock<Vocabulary> = OnceLock::new();
+     VOCAB.get_or_init(|| {
+         let parsed: serde_json::Value = serde_json::from_str(VOCABULARY).unwrap_or_default();
+-        let display = parsed["genres"]
++        let display: HashMap<String, String> = parsed["genres"]
+             .as_array()
+             .map(|genres| {
+                 genres
+@@ -95,9 +154,17 @@ fn vocabulary() -> &'static Vocabulary {
+                 })
+                 .unwrap_or_default()
+         };
++        let mut spellings: HashMap<String, Option<String>> = HashMap::new();
++        for name in display.keys() {
++            let key = punctuation_key(name);
++            spellings.entry(key).and_modify(|previous| {
++                if previous.as_deref() != Some(name.as_str()) { *previous = None; }
++            }).or_insert_with(|| Some(name.clone()));
++        }
+         Vocabulary {
+             display,
+             aliases: pairs("aliases"),
++            spellings,
+         }
+     })
+ }
 diff --git a/server/tests/compat/compat_library_journeys.rs b/server/tests/compat/compat_library_journeys.rs
 index 242d993..fbbc528 100644
 --- a/server/tests/compat/compat_library_journeys.rs

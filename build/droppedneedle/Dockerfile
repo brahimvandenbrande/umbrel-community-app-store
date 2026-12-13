@@ -38,7 +38,21 @@ RUN git apply --check /tmp/label-aliases.patch && git apply /tmp/label-aliases.p
 # Normalize genre browsing without rewriting indexed tags or music files.
 COPY droppedneedle-3.4.0-genres.patch /tmp/genres.patch
 RUN git apply --check /tmp/genres.patch && git apply /tmp/genres.patch \
-    && cargo fmt --manifest-path server/Cargo.toml --all \
+    && git apply --reverse --exclude=server/tests/compat/compat_library_journeys.rs /tmp/genres.patch \
+    && if cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging > /tmp/genre-before.log 2>&1; then \
+        cat /tmp/genre-before.log; exit 1; \
+       else \
+        cat /tmp/genre-before.log; \
+        grep -F 'genre_browsing_is_canonical_counted_and_filterable_without_retagging ... FAILED' /tmp/genre-before.log; \
+       fi \
+    && git apply --exclude=server/tests/compat/compat_library_journeys.rs /tmp/genres.patch \
+    && rustfmt --edition 2024 --config skip_children=true \
+      server/catalog/src/local/mod.rs server/catalog/src/local/genres.rs \
+      server/catalog/src/local/player.rs server/catalog/src/local/sql.rs \
+      server/catalog/src/local/sqlite.rs server/catalog/src/local/store.rs \
+      server/catalog/src/local/stores.rs server/library/src/management/genre.rs \
+      server/tests/compat/compat_library_journeys.rs \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-library genre_browsing --lib \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
