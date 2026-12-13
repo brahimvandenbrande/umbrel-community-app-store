@@ -54,14 +54,16 @@ RUN git apply --check /tmp/genres.patch && git apply /tmp/genres.patch \
       server/catalog/src/local/sqlite.rs server/catalog/src/local/store.rs \
       server/catalog/src/local/stores.rs server/library/src/management/genre.rs \
       server/tests/compat/compat_library_journeys.rs \
+    && cargo build --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --bin droppedneedle \
+    && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
+    && /src/droppedneedle-production --print-openapi > /src/openapi.json \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
-      -p droppedneedle-library genre_browsing --lib \
+      -p droppedneedle-library management::genre --lib \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-catalog genre_browsing --lib \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
-      -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging \
-    && cargo build --profile local --locked --manifest-path server/Cargo.toml \
-      -p droppedneedle --bin droppedneedle
+      -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging
 
 FROM node:26.14.0-bookworm-slim AS frontend
 WORKDIR /app/frontend

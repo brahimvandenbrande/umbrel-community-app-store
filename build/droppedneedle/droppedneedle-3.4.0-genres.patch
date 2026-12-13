@@ -473,10 +473,10 @@ index c11bc6b..2c1b5fe 100644
      })
  }
 diff --git a/server/tests/compat/compat_library_journeys.rs b/server/tests/compat/compat_library_journeys.rs
-index 242d993..fbbc528 100644
+index 7e75ccf..32241aa 100644
 --- a/server/tests/compat/compat_library_journeys.rs
 +++ b/server/tests/compat/compat_library_journeys.rs
-@@ -4733,3 +4733,56 @@ async fn record_label_aliases_are_shared_live_and_reversible() {
+@@ -4733,3 +4733,57 @@ async fn record_label_aliases_are_shared_live_and_reversible() {
      );
      rig.stop().await;
  }
@@ -532,4 +532,5 @@ index 242d993..fbbc528 100644
 +    let original: String = rig.app.db().query_row("SELECT genre FROM local_tracks WHERE id=?1", [&tracks[0].0], |row| row.get(0)).unwrap();
 +    assert_eq!(original, "Hip Hop");
 +    assert_eq!(rig.file("airbag"), file_before);
++    rig.stop().await;
 +}
