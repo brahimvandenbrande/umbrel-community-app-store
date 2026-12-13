@@ -38,7 +38,7 @@ RUN git apply --check /tmp/label-aliases.patch && git apply /tmp/label-aliases.p
 # Normalize genre browsing without rewriting indexed tags or music files.
 COPY droppedneedle-3.4.0-genres.patch /tmp/genres.patch
 RUN git apply --check /tmp/genres.patch && git apply /tmp/genres.patch \
-    && cargo fmt --all \
+    && cargo fmt --manifest-path server/Cargo.toml --all \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-library genre_browsing --lib \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
