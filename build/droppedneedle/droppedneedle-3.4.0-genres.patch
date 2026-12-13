@@ -250,7 +250,7 @@ index f04b808..82963e0 100644
              self.remembered(
                  "player.albums.count",
 diff --git a/server/catalog/src/local/sql.rs b/server/catalog/src/local/sql.rs
-index 970fe8e..9c43041 100644
+index 970fe8e..47f1232 100644
 --- a/server/catalog/src/local/sql.rs
 +++ b/server/catalog/src/local/sql.rs
 @@ -532,8 +532,8 @@ droppedneedle_kernel::sql! {
@@ -292,8 +292,8 @@ index 970fe8e..9c43041 100644
 +    pub(crate) row GenreMembershipRow for [GENRES] {
 +        track_id: String,
 +        album_id: String,
-+        name: String,
 +        folded_name: String,
++        name: String,
 +    }
      /// The newest imports.
      pub(crate) NEWEST_TRACKS = "SELECT " + TRACK_COLUMNS + " " + TRACK_JOINS
