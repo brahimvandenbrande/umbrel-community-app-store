@@ -101,6 +101,7 @@ The mirror may still return older metadata until it synchronizes. Cover Art
 Archive uploads and cover fetching are separate and unchanged.
 
 The image build proves the outage regression fails before the patch, then runs
-all provider unit tests and compiles the production server. Scripted requests
+all provider unit tests and the existing MusicBrainz integration suite,
+and compiles the production server. Scripted requests
 cover 503, 429, 500, connection failures, timeouts, successful and permanent
 responses, unchanged source selection, preserved parameters and stale mirrors.
