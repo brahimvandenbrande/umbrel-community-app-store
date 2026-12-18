@@ -6,11 +6,6 @@ on:
         description: Run provider regression checks without publishing images
         type: boolean
         default: false
-  pull_request:
-    branches: [feat/shared-label-aliases]
-    paths:
-      - 'build/droppedneedle/**'
-      - '.github/workflows/droppedneedle-image.yml'
 permissions:
   contents: read
 concurrency:
@@ -48,7 +43,7 @@ jobs:
           cargo test --profile local --locked --manifest-path server/Cargo.toml -p droppedneedle-providers --lib
   build:
     needs: validate-fallback
-    if: ${{ !inputs.validate_only && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !inputs.validate_only }}
     strategy:
       fail-fast: false
       matrix:
