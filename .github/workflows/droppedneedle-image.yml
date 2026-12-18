@@ -7,7 +7,37 @@ concurrency:
   group: droppedneedle-image
   cancel-in-progress: false
 jobs:
+  validate-fallback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned upstream
+        run: |
+          commit=$(python3 -c 'import json; print(json.load(open("build/droppedneedle/release.json"))["upstream_commit"])')
+          git init /tmp/dn
+          git -C /tmp/dn remote add origin https://github.com/DroppedNeedle/DroppedNeedle.git
+          git -C /tmp/dn fetch --depth 1 origin "$commit"
+          git -C /tmp/dn checkout --detach FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: /tmp/dn/server
+      - name: Prove regression then validate provider tests
+        run: |
+          git -C /tmp/dn apply "$GITHUB_WORKSPACE/build/droppedneedle/droppedneedle-3.4.0-musicbrainz-fallback-tests.patch"
+          cd /tmp/dn
+          if cargo test --profile local --locked --manifest-path server/Cargo.toml -p droppedneedle-providers official_fallback --lib > /tmp/before.log 2>&1; then
+            cat /tmp/before.log
+            exit 1
+          else
+            cat /tmp/before.log
+            grep -F 'official_fallback_preserves_identity_and_request_policy ... FAILED' /tmp/before.log
+          fi
+          git apply "$GITHUB_WORKSPACE/build/droppedneedle/droppedneedle-3.4.0-musicbrainz-fallback.patch"
+          cargo test --profile local --locked --manifest-path server/Cargo.toml -p droppedneedle-providers --lib
   build:
+    needs: validate-fallback
     strategy:
       fail-fast: false
       matrix:
