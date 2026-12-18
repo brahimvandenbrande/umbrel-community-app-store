@@ -1,0 +1,117 @@
+diff --git a/docs/musicbrainz-mirror-selfhosting.md b/docs/musicbrainz-mirror-selfhosting.md
+index df2bf0e..38b0d30 100644
+--- a/docs/musicbrainz-mirror-selfhosting.md
++++ b/docs/musicbrainz-mirror-selfhosting.md
+@@ -7,7 +7,7 @@ DroppedNeedle looks up artists, albums and tracks on MusicBrainz. Under **Settin
+ - **Self-hosted mirror**: a full MusicBrainz copy that you run.
+ - **Community / external server**: a server someone else runs.
+ 
+-Clicking a card changes nothing until you save it (or, for BrainzMash, stage it). A saved choice stays across restarts. DroppedNeedle never moves to another source by itself: when the chosen one fails, you see its errors.
++Clicking a card changes nothing until you save it (or, for BrainzMash, stage it). A saved choice stays across restarts. With Official selected, a timeout, connection failure, rate limit or server failure can fall back to BrainzMash for that read. Official stays selected and is tried first again once its cooldown permits. Successful answers and definitive Official 404s do not fall back. If BrainzMash also fails or does not yet know a release, the original Official failure is retained, so mirror lag never marks a new release as absent. Custom mirrors and explicit connection tests keep their selected source.
+ 
+ This page covers which source you start on, using BrainzMash, contributing a mirror to the BrainzMash pool, and setting up your own mirror. Where the details come from is at the end.
+ 
+diff --git a/frontend/src/lib/features/settings/components/SettingsMusicBrainz.svelte b/frontend/src/lib/features/settings/components/SettingsMusicBrainz.svelte
+index 737c86b..6c47002 100644
+--- a/frontend/src/lib/features/settings/components/SettingsMusicBrainz.svelte
++++ b/frontend/src/lib/features/settings/components/SettingsMusicBrainz.svelte
+@@ -717,7 +717,7 @@
+ 										<p class="font-medium">Official endpoint</p>
+ 										<p class="mt-1 text-muted">{OFFICIAL_ENDPOINT_URL}</p>
+ 										<p class="mt-1 text-xs text-muted">
+-											Endpoint editing is disabled for the official source.
++											Official is tried first. If it is unavailable, reads can fall back to BrainzMash.
+ 										</p>
+ 									</div>
+ 								</Card>
+diff --git a/server/providers/src/musicbrainz/client.rs b/server/providers/src/musicbrainz/client.rs
+index 4324d2c..037f092 100644
+--- a/server/providers/src/musicbrainz/client.rs
++++ b/server/providers/src/musicbrainz/client.rs
+@@ -760,17 +760,60 @@ impl MusicBrainzView {
+         Err(refused(last_status))
+     }
+ 
+-    /// One request with status semantics. Returns the redirect hop for the
+-    /// caller to follow (lookups) or reject (searches).
++    /// Keep Official primary; a live outage may ask BrainzMash once through
++    /// its own executor. A stale mirror's 404 never proves absence.
+     async fn get(
+         &self,
+         segments: Vec<String>,
+-        mut params: Vec<(String, String)>,
++        params: Vec<(String, String)>,
+         criticality: Criticality,
+     ) -> Result<WireOutcome, ProviderError> {
+         let source = self.source();
++        let mut result = self.get_from(&source, &segments, params.clone()).await;
++        if matches!(&self.source, Choice::Live(_))
++            && matches!(&source, MbSource::Official { .. })
++            && matches!(&result, Err(error) if error.is_retriable())
++            && matches!(self.source(), MbSource::Official { .. })
++        {
++            let fallback = MbSource::BrainzMash {
++                base_url: self.client.brainzmash_root.clone(),
++                binding_valid: true,
++            };
++            match self.get_from(&fallback, &segments, params).await {
++                Ok(WireOutcome::Missing) => {
++                    tracing::debug!(
++                        "BrainzMash fallback has no record; retaining Official failure"
++                    );
++                }
++                Ok(outcome) => {
++                    tracing::info!(
++                        "MusicBrainz Official unavailable; answered through BrainzMash fallback"
++                    );
++                    result = Ok(outcome);
++                }
++                Err(error) => {
++                    tracing::debug!(%error, "BrainzMash fallback failed; retaining Official failure");
++                }
++            }
++        }
++        match result {
++            Err(error) if criticality == Criticality::BestEffort && error.is_retriable() => {
++                tracing::debug!(%error, "musicbrainz read degraded to absence");
++                Ok(WireOutcome::Degraded)
++            }
++            result => result,
++        }
++    }
++
++    /// One source request, preserving its redirect and absence semantics.
++    async fn get_from(
++        &self,
++        source: &MbSource,
++        segments: &[String],
++        mut params: Vec<(String, String)>,
++    ) -> Result<WireOutcome, ProviderError> {
+         let client = &self.client;
+-        let (executor, base_text) = match &source {
++        let (executor, base_text) = match source {
+             MbSource::Unreadable => {
+                 return Err(ProviderError::NotConfigured {
+                     provider: SOURCE,
+@@ -827,7 +870,7 @@ impl MusicBrainzView {
+         match executor.send(request, self.priority).await {
+             Ok(reply) if (300..400).contains(&reply.status()) => {
+                 let request_url = format!("{}{request_path}", base_text.trim_end_matches('/'));
+-                let hop = redirect_hop(&source, &request_url, &request_path, &reply)?;
++                let hop = redirect_hop(source, &request_url, &request_path, &reply)?;
+                 Ok(WireOutcome::Redirect {
+                     hop: hop.hop,
+                     next_path: hop.next_path,
+@@ -836,12 +879,6 @@ impl MusicBrainzView {
+             }
+             Ok(reply) => Ok(WireOutcome::Found(reply)),
+             Err(ProviderError::NotFound { .. }) => Ok(WireOutcome::Missing),
+-            // A dead or busy provider on a best-effort read is a recorded
+-            // absence; the executor has recorded it.
+-            Err(error) if criticality == Criticality::BestEffort && error.is_retriable() => {
+-                tracing::debug!(%error, "musicbrainz read degraded to absence");
+-                Ok(WireOutcome::Degraded)
+-            }
+             Err(error) => Err(error),
+         }
+     }
