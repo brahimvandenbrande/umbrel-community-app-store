@@ -23,10 +23,10 @@ upstream version comparison tests, and builds the server. Each resulting image
 must pass its startup health check before publication. The final image index
 is published only after both architectures succeed.
 
-`COMMIT_TAG` uses `v3.4.0+needle.labels.4`: build metadata identifies our patch
+`COMMIT_TAG` uses `v3.4.0+needle.labels.5`: build metadata identifies our patch
 without marking 3.4.0 as a prerelease. Upstream's version checker ignores build
 metadata, so it still reports a future upstream release correctly. Docker tags
-cannot contain `+`; the registry tag and Umbrel package use `3.4.0-labels.4`.
+cannot contain `+`; the registry tag and Umbrel package use `3.4.0-labels.5`.
 
 ## Updating
 
@@ -85,3 +85,25 @@ the original presentation. Clients must refresh their cached genre lists.
 The build checks normalization and unique counts, then exercises Subsonic genre
 lists, song and album filters, native library filters, legacy tag fallback and
 unchanged files through the production application.
+
+## MusicBrainz outage fallback
+
+The labels.5 build keeps Official selected and tries it first on every read.
+Connection failures, timeouts, rate limits and server errors can use the pinned
+BrainzMash endpoint for that read. Each source retains its own existing pacing,
+retry, cooldown and health reporting. No credentials or settings are transferred.
+Custom mirrors, BrainzMash selection and connection probes retain their exact
+source. Successful answers and permanent errors never trigger fallback.
+
+A missing release or empty search/browse on BrainzMash after an Official outage
+retains the original
+retryable failure: mirror lag cannot establish that a new release is absent.
+The mirror may still return older metadata until it synchronizes. Cover Art
+Archive uploads and cover fetching are separate and unchanged.
+
+The image build proves the outage regression fails before the patch, then runs
+all provider unit tests and the existing MusicBrainz integration suite,
+and compiles the production server. Scripted requests
+cover 503, 429, 500, connection failures, timeouts, successful and permanent
+responses, unchanged source selection, preserved parameters, stale mirrors
+and searches, and valid pagination.

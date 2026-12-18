@@ -28,7 +28,7 @@ environment:
     note: Completed slskd downloads as seen inside DroppedNeedle. Must match slskd's completed folder.
 category: media
 name: DroppedNeedle
-version: "3.4.0-labels.4"
+version: "3.4.0-labels.5"
 tagline: Request, discover, and play your music
 description: >-
   Connect a running slskd in Settings > Download Client using its internal URL
@@ -47,14 +47,16 @@ description: >-
   and file completed downloads, discover albums, and play your library.
   slskd is a separate optional app so an existing installation can be reused.
 releaseNotes: >-
-  Cleans up genre browsing in connected players. Hip Hop and Hip-Hop share
-  one genre; combined tags such as Electronic; Techno become separate genres.
-  Counts and filters include every original spelling while distinct styles
-  such as House and Deep House stay separate. Music files and stored tags
-  stay unchanged. Refresh connected apps to load the cleaned genre list.
-  Retains shared record-label aliases and the WAV naming fixes. Both ARM64
-  and AMD64 builds pass genre, filtering and unchanged-file tests, frontend
-  checks, and startup health checks. No database migration or rescan is needed.
+  Official MusicBrainz reads now fall back to BrainzMash during connection
+  failures, timeouts, rate limits and server errors. Official stays selected
+  and is tried again on subsequent reads. Permanent errors and connection
+  probes stay on their selected source. If the mirror has not synchronized
+  a newly added release, missing records and empty searches preserve the
+  temporary outage instead of treating the release as absent. Cover Art Archive requests are
+  unchanged. Retains canonical genre browsing, shared record-label aliases
+  and WAV naming fixes. Both architectures run provider, MusicBrainz
+  integration, frontend and startup checks. No database migration or rescan
+  is needed.
 
 developer: DroppedNeedle
 website: https://droppedneedle.com
