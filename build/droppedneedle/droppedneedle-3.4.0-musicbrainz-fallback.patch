@@ -24,11 +24,82 @@ index 737c86b..6c47002 100644
  										</p>
  									</div>
  								</Card>
+diff --git a/server/acquire/src/imports/spotify_albums.rs b/server/acquire/src/imports/spotify_albums.rs
+index aada5a5..61505d9 100644
+--- a/server/acquire/src/imports/spotify_albums.rs
++++ b/server/acquire/src/imports/spotify_albums.rs
+@@ -402,7 +402,7 @@ impl AlbumResolver {
+             namespace: format!("{}:g{}", settings.source_id, settings.generation),
+             view: self
+                 .musicbrainz
+-                .fixed(self.musicbrainz.source_from(&settings), priority),
++                .configured(self.musicbrainz.source_from(&settings), priority),
+             cache: self.cache.clone(),
+             priority,
+         })
+diff --git a/server/catalog/src/metadata/upstream.rs b/server/catalog/src/metadata/upstream.rs
+index a5455d3..38a925f 100644
+--- a/server/catalog/src/metadata/upstream.rs
++++ b/server/catalog/src/metadata/upstream.rs
+@@ -262,7 +262,7 @@ impl Upstream {
+     /// A MusicBrainz client for the configured source, plus the cache
+     /// namespace for that source: switching sources (or bumping its
+     /// generation) starts a fresh namespace, so one source's answers are
+-    /// never served as another's.
++    /// never served after switching. Official may use BrainzMash during outages.
+     pub fn musicbrainz(&self, priority: RequestPriority) -> (CatalogMusicBrainz, String) {
+         // Settings that do not read get a source that sends nothing and a
+         // fixed namespace that no real source shares.
+@@ -274,7 +274,7 @@ impl Upstream {
+             ),
+             None => (MbSource::Unreadable, UNREADABLE_NAMESPACE.to_owned()),
+         };
+-        (musicbrainz.fixed(source, priority), namespace)
++        (musicbrainz.configured(source, priority), namespace)
+     }
+ 
+     /// The ListenBrainz client, or `None` while ListenBrainz reads are
 diff --git a/server/providers/src/musicbrainz/client.rs b/server/providers/src/musicbrainz/client.rs
-index 4324d2c..037f092 100644
+index 4324d2c..030b2cd 100644
 --- a/server/providers/src/musicbrainz/client.rs
 +++ b/server/providers/src/musicbrainz/client.rs
-@@ -760,17 +760,60 @@ impl MusicBrainzView {
+@@ -175,9 +175,19 @@ impl MusicBrainzClient {
+             client: self.clone(),
+             source: Choice::Fixed(source),
+             priority,
++            allow_brainzmash_fallback: false,
+         }
+     }
+ 
++    /// Normal reads against a settings snapshot, with Official outage fallback.
++    /// Connection probes must use `fixed` to test exactly the selected source.
++    #[must_use]
++    pub fn configured(&self, source: MbSource, priority: RequestPriority) -> MusicBrainzView {
++        let mut view = self.fixed(source, priority);
++        view.allow_brainzmash_fallback = true;
++        view
++    }
++
+     /// Reads against the source the settings name at each request, every
+     /// request at `priority`.
+     #[must_use]
+@@ -186,6 +196,7 @@ impl MusicBrainzClient {
+             client: self.clone(),
+             source: Choice::Live(source),
+             priority,
++            allow_brainzmash_fallback: true,
+         }
+     }
+ }
+@@ -204,6 +215,7 @@ pub struct MusicBrainzView {
+     client: MusicBrainzClient,
+     source: Choice,
+     priority: RequestPriority,
++    allow_brainzmash_fallback: bool,
+ }
+ 
+ impl MusicBrainzView {
+@@ -760,17 +772,60 @@ impl MusicBrainzView {
          Err(refused(last_status))
      }
  
@@ -45,7 +116,7 @@ index 4324d2c..037f092 100644
      ) -> Result<WireOutcome, ProviderError> {
          let source = self.source();
 +        let mut result = self.get_from(&source, &segments, params.clone()).await;
-+        if matches!(&self.source, Choice::Live(_))
++        if self.allow_brainzmash_fallback
 +            && matches!(&source, MbSource::Official { .. })
 +            && matches!(&result, Err(error) if error.is_retriable())
 +            && matches!(self.source(), MbSource::Official { .. })
@@ -93,7 +164,7 @@ index 4324d2c..037f092 100644
              MbSource::Unreadable => {
                  return Err(ProviderError::NotConfigured {
                      provider: SOURCE,
-@@ -827,7 +870,7 @@ impl MusicBrainzView {
+@@ -827,7 +882,7 @@ impl MusicBrainzView {
          match executor.send(request, self.priority).await {
              Ok(reply) if (300..400).contains(&reply.status()) => {
                  let request_url = format!("{}{request_path}", base_text.trim_end_matches('/'));
@@ -102,7 +173,7 @@ index 4324d2c..037f092 100644
                  Ok(WireOutcome::Redirect {
                      hop: hop.hop,
                      next_path: hop.next_path,
-@@ -836,12 +879,6 @@ impl MusicBrainzView {
+@@ -836,12 +891,6 @@ impl MusicBrainzView {
              }
              Ok(reply) => Ok(WireOutcome::Found(reply)),
              Err(ProviderError::NotFound { .. }) => Ok(WireOutcome::Missing),
@@ -115,3 +186,55 @@ index 4324d2c..037f092 100644
              Err(error) => Err(error),
          }
      }
+@@ -947,3 +996,51 @@ struct TextPage<'a> {
+     term: SearchTerm,
+     criticality: Criticality,
+ }
++
++#[cfg(test)]
++mod fallback_policy_tests {
++    use super::*;
++    use crate::test_support::ScriptedWire;
++    use crate::{ProviderEndpoints, Providers};
++    use std::sync::Arc;
++
++    #[tokio::test(start_paused = true)]
++    async fn configured_reads_fall_back_but_connection_probes_do_not() {
++        let id = "05029101-be44-4380-83d7-fb4a022c168f";
++        let official = format!("{}/release/{id}", super::super::MB_API_BASE);
++        let mirror = format!("{}/release/{id}", super::super::BRAINZMASH_API_BASE);
++        for configured in [false, true] {
++            let wire = Arc::new(ScriptedWire::new());
++            wire.answer(&official, 503, &[], b"{}");
++            wire.answer(&mirror, 200, &[], format!(r#"{{"id":"{id}"}}"#));
++            let providers = Providers::unpaced_at(
++                wire.clone(),
++                ProviderEndpoints {
++                    musicbrainz: super::super::MB_API_BASE.to_owned(),
++                    brainzmash: super::super::BRAINZMASH_API_BASE.to_owned(),
++                    ..ProviderEndpoints::closed()
++                },
++            );
++            let view = if configured {
++                providers
++                    .musicbrainz
++                    .configured(MbSource::official(), RequestPriority::UserInitiated)
++            } else {
++                providers
++                    .musicbrainz
++                    .fixed(MbSource::official(), RequestPriority::UserInitiated)
++            };
++            let result = view
++                .lookup_release(id, &[], Criticality::BestEffort)
++                .await
++                .unwrap();
++            assert_eq!(result.is_some(), configured);
++            assert_eq!(
++                wire.sent()
++                    .iter()
++                    .any(|r| r.url.as_str().starts_with(&mirror)),
++                configured
++            );
++        }
++    }
++}
