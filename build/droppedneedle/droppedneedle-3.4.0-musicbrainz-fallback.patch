@@ -60,7 +60,7 @@ index a5455d3..38a925f 100644
  
      /// The ListenBrainz client, or `None` while ListenBrainz reads are
 diff --git a/server/providers/src/musicbrainz/client.rs b/server/providers/src/musicbrainz/client.rs
-index 4324d2c..030b2cd 100644
+index 4324d2c..a2d5c6b 100644
 --- a/server/providers/src/musicbrainz/client.rs
 +++ b/server/providers/src/musicbrainz/client.rs
 @@ -175,9 +175,19 @@ impl MusicBrainzClient {
@@ -99,7 +99,7 @@ index 4324d2c..030b2cd 100644
  }
  
  impl MusicBrainzView {
-@@ -760,17 +772,60 @@ impl MusicBrainzView {
+@@ -760,17 +772,67 @@ impl MusicBrainzView {
          Err(refused(last_status))
      }
  
@@ -129,6 +129,13 @@ index 4324d2c..030b2cd 100644
 +                Ok(WireOutcome::Missing) => {
 +                    tracing::debug!(
 +                        "BrainzMash fallback has no record; retaining Official failure"
++                    );
++                }
++                Ok(WireOutcome::Found(reply))
++                    if segments.len() == 1 && empty_fallback_page(&reply) =>
++                {
++                    tracing::debug!(
++                        "BrainzMash fallback has an empty page; retaining Official failure"
 +                    );
 +                }
 +                Ok(outcome) => {
@@ -164,7 +171,7 @@ index 4324d2c..030b2cd 100644
              MbSource::Unreadable => {
                  return Err(ProviderError::NotConfigured {
                      provider: SOURCE,
-@@ -827,7 +882,7 @@ impl MusicBrainzView {
+@@ -827,7 +889,7 @@ impl MusicBrainzView {
          match executor.send(request, self.priority).await {
              Ok(reply) if (300..400).contains(&reply.status()) => {
                  let request_url = format!("{}{request_path}", base_text.trim_end_matches('/'));
@@ -173,7 +180,7 @@ index 4324d2c..030b2cd 100644
                  Ok(WireOutcome::Redirect {
                      hop: hop.hop,
                      next_path: hop.next_path,
-@@ -836,12 +891,6 @@ impl MusicBrainzView {
+@@ -836,12 +898,6 @@ impl MusicBrainzView {
              }
              Ok(reply) => Ok(WireOutcome::Found(reply)),
              Err(ProviderError::NotFound { .. }) => Ok(WireOutcome::Missing),
@@ -186,10 +193,46 @@ index 4324d2c..030b2cd 100644
              Err(error) => Err(error),
          }
      }
-@@ -947,3 +996,51 @@ struct TextPage<'a> {
+@@ -947,3 +1003,87 @@ struct TextPage<'a> {
      term: SearchTerm,
      criticality: Criticality,
  }
++
++/// Inspect only collection metadata, skipping entity bodies without allocating
++/// them. An empty mirror search or browse cannot prove Official has no matches.
++fn empty_fallback_page(reply: &Reply) -> bool {
++    #[derive(serde::Deserialize)]
++    struct Page {
++        count: Option<serde_json::Value>,
++        #[serde(rename = "release-count")]
++        release_count: Option<serde_json::Value>,
++        #[serde(rename = "release-group-count")]
++        group_count: Option<serde_json::Value>,
++        artists: Option<Vec<serde::de::IgnoredAny>>,
++        recordings: Option<Vec<serde::de::IgnoredAny>>,
++        releases: Option<Vec<serde::de::IgnoredAny>>,
++        #[serde(rename = "release-groups")]
++        groups: Option<Vec<serde::de::IgnoredAny>>,
++    }
++    let Ok(page) = serde_json::from_slice::<Page>(reply.bytes()) else {
++        return false; // The caller's typed decoder reports malformed payloads.
++    };
++    let counts = [page.count, page.release_count, page.group_count];
++    if counts
++        .iter()
++        .flatten()
++        .any(|count| count.as_u64() == Some(0) || count.as_str() == Some("0"))
++    {
++        return true;
++    }
++    if counts.iter().any(Option::is_some) {
++        return false; // An empty final page with a positive total is pagination.
++    }
++    [page.artists, page.recordings, page.releases, page.groups]
++        .iter()
++        .flatten()
++        .any(Vec::is_empty)
++}
 +
 +#[cfg(test)]
 +mod fallback_policy_tests {

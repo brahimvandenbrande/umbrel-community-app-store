@@ -95,7 +95,8 @@ retry, cooldown and health reporting. No credentials or settings are transferred
 Custom mirrors, BrainzMash selection and connection probes retain their exact
 source. Successful answers and permanent errors never trigger fallback.
 
-A missing release on BrainzMash after an Official outage retains the original
+A missing release or empty search/browse on BrainzMash after an Official outage
+retains the original
 retryable failure: mirror lag cannot establish that a new release is absent.
 The mirror may still return older metadata until it synchronizes. Cover Art
 Archive uploads and cover fetching are separate and unchanged.
@@ -104,4 +105,5 @@ The image build proves the outage regression fails before the patch, then runs
 all provider unit tests and the existing MusicBrainz integration suite,
 and compiles the production server. Scripted requests
 cover 503, 429, 500, connection failures, timeouts, successful and permanent
-responses, unchanged source selection, preserved parameters and stale mirrors.
+responses, unchanged source selection, preserved parameters, stale mirrors
+and searches, and valid pagination.

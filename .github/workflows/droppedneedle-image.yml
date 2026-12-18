@@ -1,10 +1,15 @@
 name: Publish DroppedNeedle labels image
 on:
   workflow_dispatch:
+    inputs:
+      validate_only:
+        description: Run provider regression checks without publishing images
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: droppedneedle-image
+  group: droppedneedle-image${{ inputs.validate_only && format('-validation-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 jobs:
   validate-fallback:
@@ -38,6 +43,7 @@ jobs:
           cargo test --profile local --locked --manifest-path server/Cargo.toml -p droppedneedle-providers --lib
   build:
     needs: validate-fallback
+    if: ${{ !inputs.validate_only }}
     strategy:
       fail-fast: false
       matrix:
