@@ -18,7 +18,7 @@ verifies that WAV tag writes remain empty.
 
 The manual **Publish DroppedNeedle labels image** workflow builds on native
 an ARM64 runner with Rust 1.100.0 on Debian Bookworm. Server
-integration test harnesses use opt-level 0 and share a cache checkpoint. The
+integration test harnesses use opt-level 0 and reuse the complete build cache. The
 packaged production server uses the optimized local profile. It checks that
 the patch applies, runs the label extraction and serialization tests and the
 upstream version comparison tests, and builds the server. The ARM64 image
