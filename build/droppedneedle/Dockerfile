@@ -31,6 +31,10 @@ RUN cargo test --profile local --locked --manifest-path server/Cargo.toml \
 # Integration checks use a separate stage; the shipping binary is retained
 # before Cargo enables any test-support features.
 FROM build AS tested
+COPY droppedneedle-3.5.0-label-module.patch /tmp/label-module.patch
+RUN git apply --check /tmp/label-module.patch && git apply /tmp/label-module.patch \
+    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle-compat record_label --lib
 COPY droppedneedle-3.5.0-label-alias-tests.patch /tmp/label-alias-tests.patch
 RUN git apply --check /tmp/label-alias-tests.patch && git apply /tmp/label-alias-tests.patch \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \

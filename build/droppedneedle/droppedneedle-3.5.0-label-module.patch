@@ -1,0 +1,192 @@
+diff --git a/server/compat/src/library.rs b/server/compat/src/library.rs
+index 2e52641fc..6ca2fc8ab 100644
+--- a/server/compat/src/library.rs
++++ b/server/compat/src/library.rs
+@@ -9,6 +9,8 @@
+ //! [`CompatLibrary::player_ids`]: the match row's, else the files'
+ //! tags'.
+ 
++mod record_labels;
++
+ use std::collections::{HashMap, HashSet};
+ use std::sync::Arc;
+ 
+@@ -798,43 +800,6 @@ impl CompatLibrary {
+             .collect())
+     }
+ 
+-    /// Record labels from the selected release's stored MusicBrainz document.
+-    /// Never fetches remote metadata or infers labels from directory names.
+-    pub async fn release_labels(
+-        &self,
+-        ids: &PlayerIds,
+-    ) -> Result<HashMap<String, Vec<String>>, CompatError> {
+-        let aliases = self
+-            .releases
+-            .record_label_settings()
+-            .map_err(|error| CompatError::Internal(error.to_string()))?;
+-        let mut releases: Vec<String> = ids
+-            .albums
+-            .values()
+-            .filter_map(|album| album.release_mbid.as_ref())
+-            .map(|id| id.trim().to_ascii_lowercase())
+-            .collect();
+-        releases.sort_unstable();
+-        releases.dedup();
+-        let mut labels = HashMap::new();
+-        for chunk in releases.chunks(500) {
+-            for (id, document) in self.catalog.stored_release_documents(chunk).await? {
+-                labels.insert(
+-                    id,
+-                    aliases.canonical_names(&stored_record_labels(&document)),
+-                );
+-            }
+-        }
+-        Ok(ids
+-            .albums
+-            .iter()
+-            .filter_map(|(album, identity)| {
+-                let release = identity.release_mbid.as_ref()?.trim().to_ascii_lowercase();
+-                Some((album.clone(), labels.get(&release)?.clone()))
+-            })
+-            .collect())
+-    }
+-
+     /// The MusicBrainz ids players are sent for some albums and artists.
+     pub async fn player_ids(
+         &self,
+@@ -1214,43 +1179,3 @@ impl CompatLibrary {
+     }
+ }
+ 
+-/// Label names are stored as distinct values; punctuation is part of a name.
+-fn stored_record_labels(document: &str) -> Vec<String> {
+-    #[derive(serde::Deserialize)]
+-    struct Labels {
+-        #[serde(default)]
+-        labels: Vec<String>,
+-    }
+-    let Ok(document) = serde_json::from_str::<Labels>(document) else {
+-        return Vec::new();
+-    };
+-    let mut seen = HashSet::new();
+-    document
+-        .labels
+-        .into_iter()
+-        .map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "))
+-        .filter(|name| !name.is_empty() && seen.insert(name.to_lowercase()))
+-        .collect()
+-}
+-
+-#[cfg(test)]
+-mod record_label_tests {
+-    use super::stored_record_labels;
+-
+-    #[test]
+-    fn record_labels_preserve_joint_imprints_and_remove_blank_duplicates() {
+-        assert_eq!(
+-            stored_record_labels(
+-                r#"{"labels":[" Warp ","warp",""," A & B / Records ","[no label]"]}"#
+-            ),
+-            vec!["Warp", "A & B / Records", "[no label]"]
+-        );
+-    }
+-
+-    #[test]
+-    fn record_labels_unknown_or_bad_metadata_stays_empty() {
+-        for document in ["{}", "null", "not json", r#"{"labels":null}"#] {
+-            assert!(stored_record_labels(document).is_empty());
+-        }
+-    }
+-}
+diff --git a/server/compat/src/library/record_labels.rs b/server/compat/src/library/record_labels.rs
+new file mode 100644
+index 000000000..24db9cc6a
+--- /dev/null
++++ b/server/compat/src/library/record_labels.rs
+@@ -0,0 +1,85 @@
++//! Stored record labels shared by both compat protocols.
++
++use std::collections::{HashMap, HashSet};
++
++use super::{CompatError, CompatLibrary, PlayerIds};
++
++impl CompatLibrary {
++    /// Record labels from the selected release's stored MusicBrainz document.
++    /// Never fetches remote metadata or infers labels from directory names.
++    pub async fn release_labels(
++        &self,
++        ids: &PlayerIds,
++    ) -> Result<HashMap<String, Vec<String>>, CompatError> {
++        let aliases = self
++            .releases
++            .record_label_settings()
++            .map_err(|error| CompatError::Internal(error.to_string()))?;
++        let mut releases: Vec<String> = ids
++            .albums
++            .values()
++            .filter_map(|album| album.release_mbid.as_ref())
++            .map(|id| id.trim().to_ascii_lowercase())
++            .collect();
++        releases.sort_unstable();
++        releases.dedup();
++        let mut labels = HashMap::new();
++        for chunk in releases.chunks(500) {
++            for (id, document) in self.catalog.stored_release_documents(chunk).await? {
++                labels.insert(
++                    id,
++                    aliases.canonical_names(&stored_record_labels(&document)),
++                );
++            }
++        }
++        Ok(ids
++            .albums
++            .iter()
++            .filter_map(|(album, identity)| {
++                let release = identity.release_mbid.as_ref()?.trim().to_ascii_lowercase();
++                Some((album.clone(), labels.get(&release)?.clone()))
++            })
++            .collect())
++    }
++}
++
++/// Label names are stored as distinct values; punctuation is part of a name.
++fn stored_record_labels(document: &str) -> Vec<String> {
++    #[derive(serde::Deserialize)]
++    struct Labels {
++        #[serde(default)]
++        labels: Vec<String>,
++    }
++    let Ok(document) = serde_json::from_str::<Labels>(document) else {
++        return Vec::new();
++    };
++    let mut seen = HashSet::new();
++    document
++        .labels
++        .into_iter()
++        .map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "))
++        .filter(|name| !name.is_empty() && seen.insert(name.to_lowercase()))
++        .collect()
++}
++
++#[cfg(test)]
++mod record_label_tests {
++    use super::stored_record_labels;
++
++    #[test]
++    fn record_labels_preserve_joint_imprints_and_remove_blank_duplicates() {
++        assert_eq!(
++            stored_record_labels(
++                r#"{"labels":[" Warp ","warp",""," A & B / Records ","[no label]"]}"#
++            ),
++            vec!["Warp", "A & B / Records", "[no label]"]
++        );
++    }
++
++    #[test]
++    fn record_labels_unknown_or_bad_metadata_stays_empty() {
++        for document in ["{}", "null", "not json", r#"{"labels":null}"#] {
++            assert!(stored_record_labels(document).is_empty());
++        }
++    }
++}
