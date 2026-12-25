@@ -81,6 +81,7 @@ COPY droppedneedle-3.5.0-musicbrainz-fallback.patch /tmp/fallback.patch
 RUN git apply --check /tmp/fallback.patch && git apply /tmp/fallback.patch \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-providers --lib \
+    && cargo test --manifest-path server/Cargo.toml -p droppedneedle-gates \
     && cargo build --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --bin droppedneedle \
     && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
