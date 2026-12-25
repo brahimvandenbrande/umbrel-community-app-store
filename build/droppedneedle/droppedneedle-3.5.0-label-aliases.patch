@@ -935,14 +935,14 @@ index 143aefcf5..a9e1cd5ed 100644
          get get_preferences: "Read the release-type filters."
              => "Release-type filters";
 diff --git a/frontend/src/lib/features/health/components/problemText.ts b/frontend/src/lib/features/health/components/problemText.ts
-index 89f40c85f..8fe9c98da 100644
+index 89f40c85f..e6442e370 100644
 --- a/frontend/src/lib/features/health/components/problemText.ts
 +++ b/frontend/src/lib/features/health/components/problemText.ts
 @@ -38,6 +38,7 @@ const BACKUPS = settingsPagePath('backups');
   * `server/gates` fails when this list and the server's sections differ.
   */
  const SECTION_FIX: Record<string, string | null> = {
-+	record_labels: 'record-labels',
++	record_label_settings: settingsPath('record-labels'),
  	library_settings: settingsPath('library-folders'),
  	library_scan_schedule: settingsPath('scanning'),
  	library_scan_filesystem_watcher: settingsPath('scanning'),
