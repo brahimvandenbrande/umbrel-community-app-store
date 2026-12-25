@@ -103,7 +103,7 @@ RUN git apply --check /tmp/legacy-genre-tests.patch && git apply /tmp/legacy-gen
         cat /tmp/legacy-before.log; exit 1; \
        else \
         cat /tmp/legacy-before.log; \
-        grep -F 'genre_browsing_is_canonical_counted_and_filterable_without_retagging ... FAILED' /tmp/legacy-before.log; \
+        grep -F 'genre_browsing_is_canonical_counted_and_filterable_without_retagging ... FAILED' /tmp/legacy-before.log && \
         grep -F 'legacy genre metadata survives missing child rows' /tmp/legacy-before.log; \
        fi
 COPY droppedneedle-3.5.0-legacy-genre.patch /tmp/legacy-genre.patch
