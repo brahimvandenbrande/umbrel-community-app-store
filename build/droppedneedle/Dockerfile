@@ -82,6 +82,7 @@ RUN git apply --check /tmp/fallback.patch && git apply /tmp/fallback.patch \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-providers --lib \
     && cargo test --manifest-path server/Cargo.toml -p droppedneedle-gates \
+    && bash server/scripts/library-file-gate.sh \
     && cargo build --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --bin droppedneedle \
     && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \

@@ -242,6 +242,24 @@ index c383efb16..dee9aded4 100644
              let text = sql::player_album_count(filters.shape, seen.keep());
              let base_key = format!("player.albums {:?} {:?}", filters.shape, filters.values);
              if let Some(key) = seen.remembered_as(seen.rule(), &base_key) {
+diff --git a/server/catalog/src/local/rules/eval.rs b/server/catalog/src/local/rules/eval.rs
+index 68c88d058..0924eca82 100644
+--- a/server/catalog/src/local/rules/eval.rs
++++ b/server/catalog/src/local/rules/eval.rs
+@@ -1044,10 +1044,9 @@ impl Counted {
+                 group: rules.group,
+                 now_ms: rules.now_ms,
+                 short,
+-                genre: filter
+-                    .genre
+-                    .as_deref()
+-                    .map(|name| droppedneedle_kernel::db::fold_text(name.trim())),
++                // Canonical genre filters can span several original index keys.
++                // The shared filter binds retain the complete set on every view.
++                genre: None,
+                 effective_favorites,
+                 toolbar: track_toolbar(filter, effective_favorites),
+                 filter_values,
 diff --git a/server/catalog/src/local/sql.rs b/server/catalog/src/local/sql.rs
 index 39ee60446..32c9e286b 100644
 --- a/server/catalog/src/local/sql.rs
@@ -532,10 +550,10 @@ index 01af04037..b6a5d6860 100644
      })
  }
 diff --git a/server/tests/compat/compat_library_journeys.rs b/server/tests/compat/compat_library_journeys.rs
-index 8ab054624..f73fa3832 100644
+index 8ab054624..916e213be 100644
 --- a/server/tests/compat/compat_library_journeys.rs
 +++ b/server/tests/compat/compat_library_journeys.rs
-@@ -5614,3 +5614,57 @@ async fn record_label_aliases_are_shared_live_and_reversible() {
+@@ -5614,3 +5614,77 @@ async fn record_label_aliases_are_shared_live_and_reversible() {
      );
      rig.stop().await;
  }
@@ -591,34 +609,6 @@ index 8ab054624..f73fa3832 100644
 +    let original: String = rig.app.db().query_row("SELECT genre FROM local_tracks WHERE id=?1", [&tracks[0].0], |row| row.get(0)).unwrap();
 +    assert_eq!(original, "Hip Hop");
 +    assert_eq!(rig.file("airbag"), file_before);
-+    rig.stop().await;
-+}
-diff --git a/server/catalog/src/local/rules/eval.rs b/server/catalog/src/local/rules/eval.rs
-index 68c88d058..0924eca82 100644
---- a/server/catalog/src/local/rules/eval.rs
-+++ b/server/catalog/src/local/rules/eval.rs
-@@ -1044,10 +1044,9 @@ impl Counted {
-                 group: rules.group,
-                 now_ms: rules.now_ms,
-                 short,
--                genre: filter
--                    .genre
--                    .as_deref()
--                    .map(|name| droppedneedle_kernel::db::fold_text(name.trim())),
-+                // Canonical genre filters can span several original index keys.
-+                // The shared filter binds retain the complete set on every view.
-+                genre: None,
-                 effective_favorites,
-                 toolbar: track_toolbar(filter, effective_favorites),
-                 filter_values,
-diff --git a/server/tests/compat/compat_library_journeys.rs b/server/tests/compat/compat_library_journeys.rs
-index f73fa3832..916e213be 100644
---- a/server/tests/compat/compat_library_journeys.rs
-+++ b/server/tests/compat/compat_library_journeys.rs
-@@ -5666,5 +5666,25 @@ async fn genre_browsing_is_canonical_counted_and_filterable_without_retagging()
-     let original: String = rig.app.db().query_row("SELECT genre FROM local_tracks WHERE id=?1", [&tracks[0].0], |row| row.get(0)).unwrap();
-     assert_eq!(original, "Hip Hop");
-     assert_eq!(rig.file("airbag"), file_before);
 +    // The new own-library view must retain canonical filters and isolated counts.
 +    let listener = rig.app.login_user(PLAYER).await;
 +    rig.app.seed_with(
@@ -639,5 +629,5 @@ index f73fa3832..916e213be 100644
 +    let (status, own_native) = rig.app.call("GET", "/api/v3/library/tracks?genre=Hip-Hop&limit=100", &[("authorization", listener.authorization.as_str())], None).await;
 +    assert_eq!(status, StatusCode::OK, "{own_native}");
 +    assert_eq!(own_native["total"], expected, "{own_native}");
-     rig.stop().await;
- }
++    rig.stop().await;
++}
