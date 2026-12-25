@@ -593,3 +593,51 @@ index 8ab054624..f73fa3832 100644
 +    assert_eq!(rig.file("airbag"), file_before);
 +    rig.stop().await;
 +}
+diff --git a/server/catalog/src/local/rules/eval.rs b/server/catalog/src/local/rules/eval.rs
+index 68c88d058..0924eca82 100644
+--- a/server/catalog/src/local/rules/eval.rs
++++ b/server/catalog/src/local/rules/eval.rs
+@@ -1044,10 +1044,9 @@ impl Counted {
+                 group: rules.group,
+                 now_ms: rules.now_ms,
+                 short,
+-                genre: filter
+-                    .genre
+-                    .as_deref()
+-                    .map(|name| droppedneedle_kernel::db::fold_text(name.trim())),
++                // Canonical genre filters can span several original index keys.
++                // The shared filter binds retain the complete set on every view.
++                genre: None,
+                 effective_favorites,
+                 toolbar: track_toolbar(filter, effective_favorites),
+                 filter_values,
+diff --git a/server/tests/compat/compat_library_journeys.rs b/server/tests/compat/compat_library_journeys.rs
+index f73fa3832..916e213be 100644
+--- a/server/tests/compat/compat_library_journeys.rs
++++ b/server/tests/compat/compat_library_journeys.rs
+@@ -5666,5 +5666,25 @@ async fn genre_browsing_is_canonical_counted_and_filterable_without_retagging()
+     let original: String = rig.app.db().query_row("SELECT genre FROM local_tracks WHERE id=?1", [&tracks[0].0], |row| row.get(0)).unwrap();
+     assert_eq!(original, "Hip Hop");
+     assert_eq!(rig.file("airbag"), file_before);
++    // The new own-library view must retain canonical filters and isolated counts.
++    let listener = rig.app.login_user(PLAYER).await;
++    rig.app.seed_with(
++        "UPDATE auth_users SET library_mode = 'own' WHERE id = ?1",
++        [&listener.user_id],
++    ).await;
++    rig.app.seed_with(
++        "INSERT INTO library_user_albums(user_id, local_album_id, state, changed_at) VALUES (?1, ?2, 'added', 1)",
++        [&listener.user_id, &tracks[0].1],
++    ).await;
++    let expected = tracks[..2].iter().filter(|(_, album)| album == &tracks[0].1).count();
++    let (_, own_genres) = rig.app.call("GET", &rest("getGenres", &auth), &[], None).await;
++    let own_hip = own_genres["subsonic-response"]["genres"]["genre"].as_array().unwrap().iter()
++        .find(|genre| genre["value"] == "Hip-Hop").unwrap();
++    assert_eq!(own_hip["songCount"], expected, "{own_genres}");
++    let (_, own_songs) = rig.app.call("GET", &rest("getSongsByGenre?genre=Hip-Hop&count=100", &auth), &[], None).await;
++    assert_eq!(own_songs["subsonic-response"]["songsByGenre"]["song"].as_array().unwrap().len(), expected, "{own_songs}");
++    let (status, own_native) = rig.app.call("GET", "/api/v3/library/tracks?genre=Hip-Hop&limit=100", &[("authorization", listener.authorization.as_str())], None).await;
++    assert_eq!(status, StatusCode::OK, "{own_native}");
++    assert_eq!(own_native["total"], expected, "{own_native}");
+     rig.stop().await;
+ }
