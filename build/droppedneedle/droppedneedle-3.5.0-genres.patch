@@ -1,0 +1,595 @@
+diff --git a/docs/connect-your-app.md b/docs/connect-your-app.md
+index 62bebd650..2f3185808 100644
+--- a/docs/connect-your-app.md
++++ b/docs/connect-your-app.md
+@@ -12,6 +12,7 @@ DroppedNeedle answers the OpenSubsonic and Jellyfin APIs, so music apps can play
+ - [Signing in from the browser](#signing-in-from-the-browser)
+ - [What apps get](#what-apps-get)
+ - [Share links](#share-links)
++- [Genre browsing](#genre-browsing)
+ 
+ ## Before you start
+ 
+@@ -179,3 +180,12 @@ Records from every label or combine similar names automatically. Alias chains
+ are supported; cycles and duplicate source names are refused. Removing an alias
+ restores the provider's original name. Neither provider snapshots nor music files
+ are changed. These rules are separate from Library Management's tag-writing rules.
++
++## Genre browsing
++
++Genre lists combine known spelling and punctuation variants, so Hip Hop and
++Hip-Hop appear once. Semicolon, comma and slash lists contribute to each genre
++separately. Counts include each track and album once per genre, and filters find
++all original spellings. Distinct styles such as Electro, Electronica,
++Electronic, House and Deep House stay separate. Original tags and music files
++are unchanged. Refresh your player's library to replace cached genre names.
+diff --git a/server/catalog/src/local/genres.rs b/server/catalog/src/local/genres.rs
+new file mode 100644
+index 000000000..8011dd643
+--- /dev/null
++++ b/server/catalog/src/local/genres.rs
+@@ -0,0 +1,88 @@
++//! Canonical genre browsing over original indexed tags. Nothing is written:
++//! counts deduplicate tracks/albums and filters keep every original spelling.
++
++use std::collections::{BTreeMap, BTreeSet, HashMap};
++
++use droppedneedle_kernel::db::fold_text;
++use droppedneedle_library::management::genre::browse_names;
++
++use super::store::LocalCatalog;
++use super::stores::{GenreRecord, StoreError};
++
++#[derive(Default)]
++struct Bucket {
++    name: String,
++    tracks: BTreeSet<String>,
++    albums: BTreeSet<String>,
++    originals: BTreeSet<String>,
++}
++
++pub(super) fn count_genres(rows: impl IntoIterator<Item = (String, String, String, String)>) -> Vec<GenreRecord> {
++    let mut buckets: BTreeMap<String, Bucket> = BTreeMap::new();
++    let mut normalized: HashMap<String, Vec<String>> = HashMap::new();
++    for (track, album, original, original_key) in rows {
++        // A library repeats the same few hundred spellings across thousands
++        // of tracks; resolve each spelling once per catalog revision.
++        let names = normalized.entry(original).or_insert_with_key(|value| browse_names(std::slice::from_ref(value)));
++        for name in names.iter() {
++            let bucket = buckets.entry(fold_text(&name)).or_default();
++            bucket.name = name.clone();
++            bucket.tracks.insert(track.clone());
++            bucket.albums.insert(album.clone());
++            bucket.originals.insert(original_key.clone());
++        }
++    }
++    let mut genres: Vec<_> = buckets.into_iter().map(|(folded_name, bucket)| GenreRecord {
++        name: bucket.name,
++        folded_name,
++        track_count: bucket.tracks.len() as u64,
++        album_count: bucket.albums.len() as u64,
++        matching_names: bucket.originals.into_iter().collect(),
++    }).collect();
++    genres.sort_by(|a, b| b.track_count.cmp(&a.track_count).then_with(|| a.name.cmp(&b.name)));
++    genres
++}
++
++impl LocalCatalog {
++    /// Resolve a displayed genre to original index keys. The JSON bind keeps
++    /// the indexed equality lookup and works with quotes in custom genres.
++    pub(super) async fn genre_names_json(&self, wanted: Option<&str>) -> Result<Option<String>, StoreError> {
++        let Some(wanted) = wanted else { return Ok(None); };
++        let names = browse_names(&[wanted.to_owned()]);
++        let keys: BTreeSet<_> = names.iter().map(|name| fold_text(name)).collect();
++        let mut originals = BTreeSet::new();
++        for genre in self.genres(&super::view::LibraryView::everything()).await? {
++            if keys.contains(&genre.folded_name) {
++                originals.extend(genre.matching_names);
++            }
++        }
++        serde_json::to_string(&originals).map(Some).map_err(|error| StoreError::Internal(format!("genre filter: {error}")))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn genre_browsing_counts_each_track_once_and_retains_all_filter_keys() {
++        let rows = [
++            ("one", "album", "Hip Hop", "hip hop"),
++            ("one", "album", "Hip-Hop", "hip-hop"),
++            ("two", "album", "HIP-HOP", "hip-hop"),
++            ("three", "other", "Electronic; Techno", "electronic; techno"),
++            ("three", "other", "Electronic", "electronic"),
++            ("four", "other", "Techno/House", "techno/house"),
++        ].map(|(t, a, n, k)| (t.to_owned(), a.to_owned(), n.to_owned(), k.to_owned()));
++        let genres = count_genres(rows);
++        let hip = genres.iter().find(|g| g.name == "Hip-Hop").unwrap();
++        assert_eq!((hip.track_count, hip.album_count), (2, 1));
++        assert_eq!(hip.matching_names, ["hip hop", "hip-hop"]);
++        let electronic = genres.iter().find(|g| g.name == "Electronic").unwrap();
++        assert_eq!((electronic.track_count, electronic.album_count), (1, 1));
++        let techno = genres.iter().find(|g| g.name == "Techno").unwrap();
++        assert_eq!(techno.track_count, 2);
++        assert_eq!(techno.matching_names, ["electronic; techno", "techno/house"]);
++        assert!(!genres.iter().any(|g| g.name.contains(';') || g.name.contains('/')));
++    }
++}
+diff --git a/server/catalog/src/local/mod.rs b/server/catalog/src/local/mod.rs
+index 7e26f2afd..828a8dec1 100644
+--- a/server/catalog/src/local/mod.rs
++++ b/server/catalog/src/local/mod.rs
+@@ -21,6 +21,7 @@ pub mod cursor;
+ pub mod edition_tracks;
+ pub mod error;
+ pub mod file_lyrics;
++mod genres;
+ pub mod handlers;
+ pub mod lookups;
+ pub mod models;
+diff --git a/server/catalog/src/local/player.rs b/server/catalog/src/local/player.rs
+index c383efb16..dee9aded4 100644
+--- a/server/catalog/src/local/player.rs
++++ b/server/catalog/src/local/player.rs
+@@ -811,7 +811,7 @@ struct Filters<S> {
+ 
+ /// The shape and binds of a track query. `played` is the listener's played
+ /// tracks as a JSON list, read once per request, for the played filter.
+-fn track_filters(query: &TrackQuery, played: Option<&str>) -> Result<TrackFilters, StoreError> {
++fn track_filters(query: &TrackQuery, played: Option<&str>, genre_json: Option<&str>) -> Result<TrackFilters, StoreError> {
+     let mut values = Vec::new();
+     let text_match = match query.q.as_deref() {
+         None => TextMatch::Off,
+@@ -864,8 +864,8 @@ fn track_filters(query: &TrackQuery, played: Option<&str>) -> Result<TrackFilter
+     if scoped {
+         let artists = id_list(&query.artist_ids)?;
+         values.extend([artists.clone(), artists]);
+-        let genre = maybe_text(query.genre.as_deref().map(|genre| fold_text(genre.trim())));
+-        values.extend([genre.clone(), genre]);
++        let genre = maybe_text(genre_json.map(str::to_owned));
++        values.extend(std::iter::repeat_n(genre, 3));
+         let name = maybe_text(
+             query
+                 .artist_name
+@@ -915,6 +915,7 @@ fn played_filter(
+ fn album_filters(
+     query: &AlbumQuery,
+     played: Option<&str>,
++    genre_json: Option<&str>,
+ ) -> Result<Filters<AlbumShape>, StoreError> {
+     let mut values = Vec::new();
+     if let Some(artist) = &query.artist_id {
+@@ -937,7 +938,7 @@ fn album_filters(
+         let appears = id_list(&query.appears_on)?;
+         values.extend([appears.clone(), appears.clone(), appears]);
+     }
+-    let genre = query.genre.as_deref().map(|genre| fold_text(genre.trim()));
++    let genre = genre_json;
+     if let Some(genre) = &genre {
+         values.push(text(genre));
+     }
+@@ -1035,7 +1036,7 @@ fn track_row(row: &Row<'_>) -> rusqlite::Result<PlayerTrack> {
+         disc_number: row.get("disc_number")?,
+         track_number: row.get("track_number")?,
+         year: row.get("year")?,
+-        genres,
++        genres: droppedneedle_library::management::genre::browse_names(&genres),
+         duration_seconds: row.get("duration_seconds")?,
+         format: row.get("format")?,
+         bit_rate: row.get("bit_rate")?,
+@@ -1071,7 +1072,7 @@ fn player_album_row(row: &Row<'_>) -> rusqlite::Result<PlayerAlbum> {
+             contribution_state: None,
+             ..album_row(row)?
+         },
+-        genres: split_genres(row.get("genres")?),
++        genres: droppedneedle_library::management::genre::browse_names(&split_genres(row.get("genres")?)),
+         sort_name: row.get("album_sort_name")?,
+         original_release_date: row.get("original_release_date")?,
+         release_date: row.get("release_date")?,
+@@ -1283,7 +1284,7 @@ impl LocalCatalog {
+                 return Ok(None);
+             }
+         }
+-        let filters = track_filters(query, played)?;
++        let filters = track_filters(query, played, self.genre_names_json(query.genre.as_deref()).await?.as_deref())?;
+         // One album's tracks open by its id: they keep every track, whoever
+         // reads them, with no look at the reader's library.
+         let everything = LibraryView::everything();
+@@ -1367,7 +1368,7 @@ impl LocalCatalog {
+     ) -> Result<u64, StoreError> {
+         let open = track_query_is_open(query);
+         if !open || (!seen.is_everything() && played.is_some()) {
+-            let filters = track_filters(query, played)?;
++            let filters = track_filters(query, played, self.genre_names_json(query.genre.as_deref()).await?.as_deref())?;
+             let statements = &filters.statements;
+             let text = statements.count(seen.keep());
+             // Plays do not move the catalog revision, so a played filter
+@@ -1632,7 +1633,7 @@ impl LocalCatalog {
+         limit: u64,
+         offset: u64,
+     ) -> Result<(Vec<PlayerAlbum>, Seen), StoreError> {
+-        let filters = album_filters(query, played)?;
++        let filters = album_filters(query, played, self.genre_names_json(query.genre.as_deref()).await?.as_deref())?;
+         let (ids, seen) = match order.paging() {
+             Paging::History(key, descending) => {
+                 let shape = filters.shape;
+@@ -1687,7 +1688,7 @@ impl LocalCatalog {
+         if !seen.is_everything() {
+             return Ok(self.stats(view).await?.total_albums);
+         }
+-        let filters = album_filters(&AlbumQuery::default(), None)?;
++        let filters = album_filters(&AlbumQuery::default(), None, None)?;
+         self.remembered(
+             "player.albums.count",
+             seen,
+@@ -1755,7 +1756,7 @@ impl LocalCatalog {
+         } else if json.is_some() {
+             // Plays do not move the catalog revision, so a played filter
+             // is counted every time.
+-            let filters = album_filters(query, json)?;
++            let filters = album_filters(query, json, self.genre_names_json(query.genre.as_deref()).await?.as_deref())?;
+             self.seen_count(
+                 "player.albums.count",
+                 &seen,
+@@ -1764,7 +1765,7 @@ impl LocalCatalog {
+             )
+             .await?
+         } else {
+-            let filters = album_filters(query, None)?;
++            let filters = album_filters(query, None, self.genre_names_json(query.genre.as_deref()).await?.as_deref())?;
+             let text = sql::player_album_count(filters.shape, seen.keep());
+             let base_key = format!("player.albums {:?} {:?}", filters.shape, filters.values);
+             if let Some(key) = seen.remembered_as(seen.rule(), &base_key) {
+diff --git a/server/catalog/src/local/sql.rs b/server/catalog/src/local/sql.rs
+index 39ee60446..32c9e286b 100644
+--- a/server/catalog/src/local/sql.rs
++++ b/server/catalog/src/local/sql.rs
+@@ -612,7 +612,8 @@ droppedneedle_kernel::sql! {
+         AND (? IS NULL OR EXISTS (SELECT 1 FROM local_track_artists x \
+         WHERE x.local_track_id = t.id AND x.local_artist_id = ?)) \
+         AND (? IS NULL OR EXISTS (SELECT 1 FROM local_track_genres g \
+-        WHERE g.local_track_id = t.id AND g.folded_name = ?)) \
++        WHERE g.local_track_id = t.id AND g.folded_name IN (SELECT value FROM json_each(?))) \
++        OR t.genre_folded IN (SELECT value FROM json_each(?))) \
+         AND (? IS NULL OR (instr(?, ',' || LOWER(" + (track_codec!("t")) + ") || ',') > 0) = ?) \
+         AND (? IS NULL OR " + (rated_within!("track", "t.id")) + ") \
+         AND (? IS NULL OR (instr(?, ',' || LOWER(" + (track_codec!("t")) + ") || ',') > 0) = ?)";
+@@ -1235,9 +1236,9 @@ droppedneedle_kernel::sql! {
+     family PLAYER_TRACKS_IN = player_tracks_in;
+     /// The player projection for the streamable tracks of some recordings.
+     family PLAYER_TRACKS_OF_RECORDINGS = player_tracks_of_recordings;
+-    /// One genre on track `t`, folded: the genre once.
+-    pub(crate) fragment TRACK_GENRE_MATCH = "EXISTS (SELECT 1 FROM local_track_genres g \
+-        WHERE g.local_track_id = t.id AND g.folded_name = ?)";
++    /// One genre on track `t`, folded: the genre twice.
++    pub(crate) fragment TRACK_GENRE_MATCH = "(EXISTS (SELECT 1 FROM local_track_genres g \
++        WHERE g.local_track_id = t.id AND g.folded_name IN (SELECT value FROM json_each(?))) OR t.genre_folded IN (SELECT value FROM json_each(?)))";
+     /// The player track filters that never steer a plan, written only when
+     /// one of them is set, each skipped when its first bind is NULL: the
+     /// credited artists as a JSON list twice, the genre twice, the
+@@ -1423,10 +1424,13 @@ droppedneedle_kernel::sql! {
+         AND x.local_artist_id IN (SELECT value FROM json_each(?)))";
+     /// Albums with a streamable track of one genre (bound once).
+     pub(crate) fragment PLAYER_ALBUM_GENRE = " AND a.id IN ( \
+-        SELECT tg.local_album_id \
+-        FROM local_track_genres g \
++        WITH wanted AS (SELECT value FROM json_each(?)) \
++        SELECT tg.local_album_id FROM local_track_genres g \
+         CROSS JOIN local_tracks tg ON tg.id = g.local_track_id AND tg.availability = 'indexed' \
+-        WHERE g.folded_name = ?)";
++        WHERE g.folded_name IN (SELECT value FROM wanted) \
++        UNION SELECT tg.local_album_id FROM local_tracks tg \
++        WHERE tg.availability = 'indexed' AND tg.genre_folded IN (SELECT value FROM wanted) \
++        AND NOT EXISTS (SELECT 1 FROM local_track_genres g WHERE g.local_track_id = tg.id))";
+     /// One page of player album ids in a catalog order.
+     family PLAYER_ALBUM_PAGE = player_album_page;
+     /// How many albums pass the player filters.
+diff --git a/server/catalog/src/local/sqlite.rs b/server/catalog/src/local/sqlite.rs
+index e59164487..d4f711a68 100644
+--- a/server/catalog/src/local/sqlite.rs
++++ b/server/catalog/src/local/sqlite.rs
+@@ -305,6 +305,7 @@ pub(crate) fn track_filter_values(
+         artist.clone(),
+         artist,
+         genre.clone(),
++        genre.clone(),
+         genre,
+         formats.clone(),
+         formats,
+@@ -1070,10 +1071,7 @@ impl LocalCatalog {
+             Some(_) => None,
+             None => filter.q.as_deref().map(like_pattern),
+         };
+-        let genre = filter
+-            .genre
+-            .as_deref()
+-            .map(|name| droppedneedle_kernel::db::fold_text(name.trim()));
++        let genre = self.genre_names_json(filter.genre.as_deref()).await?;
+         let filter_values = track_filter_values(
+             search.as_ref(),
+             pattern.as_deref(),
+diff --git a/server/catalog/src/local/store.rs b/server/catalog/src/local/store.rs
+index 2ac3edda6..4e728c2c3 100644
+--- a/server/catalog/src/local/store.rs
++++ b/server/catalog/src/local/store.rs
+@@ -169,6 +169,7 @@ struct Totals {
+     counted: HashMap<String, Vec<u64>>,
+     tallies: HashMap<String, Vec<Tally>>,
+     genre_probes: HashMap<String, u64>,
++    canonical_genres: HashMap<String, Vec<super::stores::GenreRecord>>,
+     owned_albums: Option<Arc<[(String, String)]>>,
+ }
+ 
+@@ -288,6 +289,14 @@ impl CatalogMemo {
+         memo.owned_albums = Some(owners);
+     }
+ 
++    pub(crate) fn recall_genres(&self, revision: i64, key: &str) -> Option<Vec<super::stores::GenreRecord>> {
++        lock(&self.0).recall(revision, |memo| &mut memo.canonical_genres, key)
++    }
++
++    pub(crate) fn keep_genres(&self, revision: i64, key: String, value: Vec<super::stores::GenreRecord>) {
++        lock(&self.0).keep(revision, |memo| &mut memo.canonical_genres, TALLIES_CAP, key, value);
++    }
++
+     /// Remembered counted vector under `key` at `revision`.
+     pub(crate) fn recall_counted(&self, revision: i64, key: &str) -> Option<Vec<u64>> {
+         lock(&self.0).recall(revision, |memo| &mut memo.counted, key)
+diff --git a/server/catalog/src/local/stores.rs b/server/catalog/src/local/stores.rs
+index f23df1ce0..e6ffffdff 100644
+--- a/server/catalog/src/local/stores.rs
++++ b/server/catalog/src/local/stores.rs
+@@ -512,6 +512,8 @@ pub struct GenreRecord {
+     pub track_count: u64,
+     /// Albums holding at least one such track.
+     pub album_count: u64,
++    /// Original folded index values matching this normalized genre.
++    pub matching_names: Vec<String>,
+ }
+ 
+ /// One decade with its album count.
+diff --git a/server/catalog/src/local/view/reads.rs b/server/catalog/src/local/view/reads.rs
+index 7cea14f3e..662bad9f6 100644
+--- a/server/catalog/src/local/view/reads.rs
++++ b/server/catalog/src/local/view/reads.rs
+@@ -406,28 +406,21 @@ impl LocalCatalog {
+     pub async fn genres(&self, view: &LibraryView) -> Result<Vec<GenreRecord>, StoreError> {
+         let view = view.clone();
+         let memo = self.catalog_memo();
+-        let genres = self
+-            .read("library.genres", move |conn| {
+-                let seen = Seen::read_totals_in(conn, &view, &memo)?;
+-                seen.tallies_on_conn(conn, &memo, "library.genres", sql::view_genres, |row| {
+-                    Ok(Tally {
+-                        key: row.get("folded_name")?,
+-                        name: row.get("name")?,
+-                        first: unsigned(row.get("track_count")?),
+-                        second: unsigned(row.get("album_count")?),
+-                    })
+-                })
+-            })
+-            .await?;
+-        Ok(genres
+-            .into_iter()
+-            .map(|genre| GenreRecord {
+-                name: genre.name,
+-                folded_name: genre.key,
+-                track_count: genre.first,
+-                album_count: genre.second,
+-            })
+-            .collect())
++        self.read_long("library.genres.canonical", move |conn| {
++            let seen = Seen::read_totals_in(conn, &view, &memo)?;
++            if seen.is_empty() { return Ok(Vec::new()); }
++            let revision = scalar(conn, base_sql::CATALOG_REVISION.text(), &[])?;
++            let key = seen.remembered_as(seen.rule(), "library.genres.canonical");
++            if let Some(value) = key.as_deref().and_then(|key| memo.recall_genres(revision, key)) {
++                return Ok(value);
++            }
++            let memberships = seen.rows(conn, &sql::view_genre_memberships(seen.rule()), &[], |row| {
++                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
++            })?;
++            let genres = crate::local::genres::count_genres(memberships);
++            if let Some(key) = key { memo.keep_genres(revision, key, genres.clone()); }
++            Ok(genres)
++        }).await
+     }
+ 
+     /// Decade shelves of the view's owned albums, ascending, each paired
+diff --git a/server/catalog/src/local/view/tallies/sql.rs b/server/catalog/src/local/view/tallies/sql.rs
+index eb881b378..d9b9bb964 100644
+--- a/server/catalog/src/local/view/tallies/sql.rs
++++ b/server/catalog/src/local/view/tallies/sql.rs
+@@ -28,6 +28,7 @@ droppedneedle_kernel::sql! {
+     family VIEW_ALBUM_FORMATS = view_album_formats;
+     /// Genres by track count, name tiebreak.
+     family VIEW_GENRES = view_genres;
++    family VIEW_GENRE_MEMBERSHIPS = view_genre_memberships;
+     /// Streamable tracks and their bytes per file format.
+     family VIEW_TRACK_FORMATS = view_track_formats;
+     /// Owned albums per decade, oldest first.
+@@ -358,3 +359,17 @@ pub(crate) fn view_appearance_count(rule: ViewRule) -> String {
+         rule.on("a.id"),
+     )
+ }
++
++/// Original genre memberships scoped to the caller before canonical counting.
++pub(crate) fn view_genre_memberships(rule: ViewRule) -> String {
++    format!(
++        "WITH genre_tracks AS MATERIALIZED (SELECT t.id, t.local_album_id, t.genre, t.genre_folded \
++         FROM local_tracks t WHERE {LIVE_TRACK}{}) \
++         SELECT t.id, t.local_album_id, g.name, g.folded_name \
++         FROM genre_tracks t CROSS JOIN local_track_genres g ON g.local_track_id = t.id \
++         UNION ALL SELECT t.id, t.local_album_id, t.genre, t.genre_folded FROM genre_tracks t \
++         WHERE t.genre_folded IS NOT NULL AND t.genre_folded != '' \
++         AND NOT EXISTS (SELECT 1 FROM local_track_genres g WHERE g.local_track_id = t.id)",
++        rule.on("t.local_album_id"),
++    )
++}
+diff --git a/server/library/src/management/genre.rs b/server/library/src/management/genre.rs
+index 01af04037..b6a5d6860 100644
+--- a/server/library/src/management/genre.rs
++++ b/server/library/src/management/genre.rs
+@@ -29,6 +29,64 @@ use droppedneedle_kernel::runtime_config::sections::{
+ /// without their ancestors).
+ const VOCABULARY: &str = include_str!("assets/genres.json");
+ 
++/// A read-only genre vocabulary for connected players. Keep styles separate;
++/// only known aliases and unambiguous punctuation variants share a name.
++pub fn browse_names(values: &[String]) -> Vec<String> {
++    let settings = GenreManagementSettings::default();
++    let mut seen = HashSet::new();
++    values.iter().flat_map(|value| {
++        let trimmed = value.trim();
++        let unwrapped = trimmed.strip_prefix('[').and_then(|value| value.strip_suffix(']')).unwrap_or(trimmed);
++        unwrapped.split([';', '/', ',', '\0'])
++    })
++        .filter_map(|part| {
++            let mut key = canonical_key(part, &settings)?;
++            key = match key.as_str() {
++                "hiphop" | "hip-hip" => "hip hop".to_owned(),
++                "instrumentalhiphop" => "instrumental hip hop".to_owned(),
++                "rhythm and blues" | "rhythm & blues" => "r&b".to_owned(),
++                _ => key,
++            };
++            if let Some(Some(known)) = vocabulary().spellings.get(&punctuation_key(&key)) {
++                key = known.clone();
++            }
++            let display = match key.as_str() {
++                "hip hop" => "Hip-Hop".to_owned(),
++                "drum and bass" => "Drum & Bass".to_owned(),
++                _ => genre_title(&key),
++            };
++            seen.insert(fold(&display)).then_some(display)
++        }).collect()
++}
++
++fn punctuation_key(value: &str) -> String {
++    fold(&value.replace(['-', '_', '\u{2010}', '\u{2011}', '\u{2013}'], " "))
++}
++
++fn genre_title(value: &str) -> String {
++    value.split_whitespace().map(|word| {
++        word.split('-').map(|part| match part {
++            "r&b" => "R&B".to_owned(),
++            "idm" | "edm" | "ebm" | "uk" | "us" | "aor" | "mpb" | "ndw" => part.to_uppercase(),
++            _ => { let mut chars = part.chars(); chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default() }
++        }).collect::<Vec<_>>().join("-")
++    }).collect::<Vec<_>>().join(" ")
++}
++
++#[cfg(test)]
++mod browse_tests {
++    use super::*;
++
++    #[test]
++    fn genre_browsing_merges_aliases_and_splits_compounds_without_collapsing_styles() {
++        let raw = ["Hip Hop", "HIP-HOP", "hiphop", "hip-hip", "Electronic; Techno", "Techno/House", "ELECTRO", "electronica", "Deep House", "R&B", "synth pop", "Synth-Pop", "IDM", "drum & bass", "[Hip-Hop/Rap]", "Electronic, Techno"];
++        let names = browse_names(&raw.map(str::to_owned));
++        assert_eq!(names, ["Hip-Hop", "Electronic", "Techno", "House", "Electro", "Electronica", "Deep House", "R&B", "Synth-Pop", "IDM", "Drum & Bass", "Rap"]);
++        assert_eq!(browse_names(&names), names);
++        assert!(browse_names(&[" ; / ".to_owned()]).is_empty());
++    }
++}
++
+ /// A genre a source suggests.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub struct Candidate {
+@@ -68,13 +126,14 @@ pub struct Projection {
+ struct Vocabulary {
+     display: HashMap<String, String>,
+     aliases: HashMap<String, String>,
++    spellings: HashMap<String, Option<String>>,
+ }
+ 
+ fn vocabulary() -> &'static Vocabulary {
+     static VOCAB: OnceLock<Vocabulary> = OnceLock::new();
+     VOCAB.get_or_init(|| {
+         let parsed: serde_json::Value = serde_json::from_str(VOCABULARY).unwrap_or_default();
+-        let display = parsed["genres"]
++        let display: HashMap<String, String> = parsed["genres"]
+             .as_array()
+             .map(|genres| {
+                 genres
+@@ -95,9 +154,17 @@ fn vocabulary() -> &'static Vocabulary {
+                 })
+                 .unwrap_or_default()
+         };
++        let mut spellings: HashMap<String, Option<String>> = HashMap::new();
++        for name in display.keys() {
++            let key = punctuation_key(name);
++            spellings.entry(key).and_modify(|previous| {
++                if previous.as_deref() != Some(name.as_str()) { *previous = None; }
++            }).or_insert_with(|| Some(name.clone()));
++        }
+         Vocabulary {
+             display,
+             aliases: pairs("aliases"),
++            spellings,
+         }
+     })
+ }
+diff --git a/server/tests/compat/compat_library_journeys.rs b/server/tests/compat/compat_library_journeys.rs
+index 8ab054624..f73fa3832 100644
+--- a/server/tests/compat/compat_library_journeys.rs
++++ b/server/tests/compat/compat_library_journeys.rs
+@@ -5614,3 +5614,57 @@ async fn record_label_aliases_are_shared_live_and_reversible() {
+     );
+     rig.stop().await;
+ }
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn genre_browsing_is_canonical_counted_and_filterable_without_retagging() {
++    let rig = CompatApp::start("compat-canonical-genres").await;
++    let file_before = rig.file("airbag");
++    let tracks: Vec<(String, String)> = rig.app.db().prepare(
++        "SELECT id, local_album_id FROM local_tracks WHERE availability='indexed' ORDER BY id LIMIT 6"
++    ).unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
++    assert_eq!(tracks.len(), 6);
++    let seeded = tracks.clone();
++    rig.app.seed_tx(move |tx| {
++        let values = ["Hip Hop", "Hip-Hop", "Electronic; Techno", "Techno/House", "Ambient; Jazz", "Dream \"Pop\""];
++        for (i, ((id, _), value)) in seeded.iter().zip(values).enumerate() {
++            tx.execute("UPDATE local_tracks SET genre=?2, genre_folded=?3 WHERE id=?1", rusqlite::params![id, value, value.to_lowercase()]).unwrap();
++            tx.execute("DELETE FROM local_track_genres WHERE local_track_id=?1", [id]).unwrap();
++            // One legacy track has no child rows; another has proper separate
++            // tags plus the old joined scalar. Neither invents a composite tile.
++            if i != 4 {
++                let names: Vec<&str> = if i == 2 { vec!["Electronic", "Techno"] } else { vec![value] };
++                for (position, name) in names.into_iter().enumerate() {
++                    tx.execute("INSERT INTO local_track_genres(local_track_id,position,name,folded_name,source) VALUES (?1,?2,?3,?4,'local')", rusqlite::params![id, position as i64, name, name.to_lowercase()]).unwrap();
++                }
++            }
++        }
++        tx.execute("UPDATE library_catalog_revision SET value=value+1 WHERE singleton=1", []).unwrap();
++    }).await;
++    let auth = rig.subsonic_auth("tonalo-genres");
++    let (status, list) = rig.app.call("GET", &rest("getGenres", &auth), &[], None).await;
++    assert_eq!(status, StatusCode::OK, "{list}");
++    let genres = list["subsonic-response"]["genres"]["genre"].as_array().unwrap();
++    let hip: Vec<_> = genres.iter().filter(|g| g["value"] == "Hip-Hop").collect();
++    assert_eq!(hip.len(), 1, "{list}");
++    assert_eq!(hip[0]["songCount"], 2);
++    assert!(!genres.iter().any(|g| g["value"].as_str().is_some_and(|s| s.contains(';') || s.contains('/'))), "{list}");
++    for (genre, expected) in [("Hip-Hop", 2), ("Hip%20Hop", 2), ("Electronic", 1), ("Techno", 2), ("House", 1), ("Ambient", 1), ("Dream%20%22Pop%22", 1), ("DoesNotExist", 0)] {
++        let (_, songs) = rig.app.call("GET", &rest(&format!("getSongsByGenre?genre={genre}&count=100"), &auth), &[], None).await;
++        assert_eq!(songs["subsonic-response"]["status"], "ok", "{songs}");
++        let count = songs["subsonic-response"]["songsByGenre"]["song"].as_array().map_or(0, Vec::len);
++        assert_eq!(count, expected, "{genre}: {songs}");
++        let (_, albums) = rig.app.call("GET", &rest(&format!("getAlbumList2?type=byGenre&genre={genre}&size=100"), &auth), &[], None).await;
++        assert_eq!(albums["subsonic-response"]["status"], "ok", "{albums}");
++        if expected > 0 {
++            assert!(!albums["subsonic-response"]["albumList2"]["album"].as_array().unwrap().is_empty(), "{albums}");
++        }
++    }
++    let admin = rig.app.login_admin().await;
++    let (status, native) = rig.app.call("GET", "/api/v3/library/tracks?genre=Hip-Hop&limit=100", &[("authorization", admin.as_str())], None).await;
++    assert_eq!(status, StatusCode::OK, "{native}");
++    assert_eq!(native["total"], 2, "{native}");
++    let original: String = rig.app.db().query_row("SELECT genre FROM local_tracks WHERE id=?1", [&tracks[0].0], |row| row.get(0)).unwrap();
++    assert_eq!(original, "Hip Hop");
++    assert_eq!(rig.file("airbag"), file_before);
++    rig.stop().await;
++}

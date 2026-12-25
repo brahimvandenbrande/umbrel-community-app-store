@@ -2,7 +2,7 @@
 
 This image overlays our patched server on the exact upstream image in
 `release.json`. The patch retains DroppedNeedle's AGPL-3.0-or-later licence.
-Upstream source: https://github.com/DroppedNeedle/DroppedNeedle/tree/v3.4.0.
+Upstream source: https://github.com/DroppedNeedle/DroppedNeedle/tree/v3.5.0.
 The corresponding patch and build instructions are public in this directory.
 
 OpenSubsonic albums expose `recordLabels: [{"name": "Label"}]` from the exact
@@ -23,10 +23,17 @@ upstream version comparison tests, and builds the server. Each resulting image
 must pass its startup health check before publication. The final image index
 is published only after both architectures succeed.
 
-`COMMIT_TAG` uses `v3.4.0+needle.labels.5`: build metadata identifies our patch
-without marking 3.4.0 as a prerelease. Upstream's version checker ignores build
+`COMMIT_TAG` uses `v3.5.0+needle.labels.1`: build metadata identifies our patch
+without marking 3.5.0 as a prerelease. Upstream's version checker ignores build
 metadata, so it still reports a future upstream release correctly. Docker tags
-cannot contain `+`; the registry tag and Umbrel package use `3.4.0-labels.5`.
+cannot contain `+`; the registry tag and Umbrel package use `3.5.0-labels.1`.
+
+## Upgrade from 3.4.0
+
+Upstream 3.5.0 runs migrations 0203 through 0237. Back up the database through
+the app and retain its matching config before updating. Rollback to 3.4.0
+requires restoring that backup. Canonical genre counts and filters retain the
+new per-user library visibility rules. Existing label aliases are preserved.
 
 ## Updating
 
@@ -57,7 +64,7 @@ entrypoint, web UI, health check, and persistent-data locations.
 
 ## Shared record label aliases
 
-The labels.2 build adds a database-backed registry under Settings > Library >
+This build retains a database-backed registry under Settings > Library >
 Record label aliases. An admin can save `Token Records` to `Token` once. The
 server resolves names in OpenSubsonic recordLabels, Jellyfin album Studios and
 native release details. Existing and future albums use the same registry.
@@ -73,7 +80,7 @@ contract files are included with the image's source notices.
 
 ## Canonical genre browsing
 
-The labels.4 build merges spelling and punctuation variants in genre browsing,
+This build merges spelling and punctuation variants in genre browsing,
 using MusicBrainz's genre vocabulary. Hip Hop and Hip-Hop share one entry;
 semicolon, comma and slash lists become separate genres. Electro, Electronica,
 Electronic, House and Deep House remain distinct. Acronyms retain their casing.
@@ -88,7 +95,7 @@ unchanged files through the production application.
 
 ## MusicBrainz outage fallback
 
-The labels.5 build keeps Official selected and tries it first on every read.
+This build keeps Official selected and tries it first on every read.
 Connection failures, timeouts, rate limits and server errors can use the pinned
 BrainzMash endpoint for that read. Each source retains its own existing pacing,
 retry, cooldown and health reporting. No credentials or settings are transferred.

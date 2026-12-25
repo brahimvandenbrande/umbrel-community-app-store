@@ -1,0 +1,282 @@
+diff --git a/docs/musicbrainz-mirror-selfhosting.md b/docs/musicbrainz-mirror-selfhosting.md
+index 56f1c890a..0d6ced42f 100644
+--- a/docs/musicbrainz-mirror-selfhosting.md
++++ b/docs/musicbrainz-mirror-selfhosting.md
+@@ -7,7 +7,7 @@ DroppedNeedle looks up artists, albums and tracks on MusicBrainz. Under **Settin
+ - **Self-hosted mirror**: a full MusicBrainz copy that you run.
+ - **Community / external server**: a server someone else runs.
+ 
+-Clicking a card changes nothing until you save it (or, for BrainzMash, stage it). A saved choice stays across restarts. DroppedNeedle never moves to another source by itself: when the chosen one fails, you see its errors.
++Clicking a card changes nothing until you save it (or, for BrainzMash, stage it). A saved choice stays across restarts. With Official selected, a timeout, connection failure, rate limit or server failure can fall back to BrainzMash for that read. Official stays selected and is tried first again once its cooldown permits. Successful answers and definitive Official 404s do not fall back. If BrainzMash also fails or does not yet know a release, the original Official failure is retained, so mirror lag never marks a new release as absent. Custom mirrors and explicit connection tests keep their selected source.
+ 
+ This page covers which source you start on, using BrainzMash, contributing a mirror to the BrainzMash pool, and setting up your own mirror. Where the details come from is at the end.
+ 
+diff --git a/frontend/src/lib/features/settings/components/SettingsMusicBrainz.svelte b/frontend/src/lib/features/settings/components/SettingsMusicBrainz.svelte
+index 8cfe22921..b01e60dee 100644
+--- a/frontend/src/lib/features/settings/components/SettingsMusicBrainz.svelte
++++ b/frontend/src/lib/features/settings/components/SettingsMusicBrainz.svelte
+@@ -514,6 +514,7 @@
+ 						<div>
+ 							<p class="text-sm font-medium">Address</p>
+ 							<p class="mt-1 font-mono text-sm text-muted">{OFFICIAL_ENDPOINT_URL}</p>
++							<p class="mt-1 text-xs text-muted">Official is tried first. If it is unavailable, reads can fall back to BrainzMash.</p>
+ 						</div>
+ 					{:else}
+ 						<TextField
+diff --git a/server/acquire/src/imports/spotify_albums.rs b/server/acquire/src/imports/spotify_albums.rs
+index aada5a5df..61505d99e 100644
+--- a/server/acquire/src/imports/spotify_albums.rs
++++ b/server/acquire/src/imports/spotify_albums.rs
+@@ -402,7 +402,7 @@ impl AlbumResolver {
+             namespace: format!("{}:g{}", settings.source_id, settings.generation),
+             view: self
+                 .musicbrainz
+-                .fixed(self.musicbrainz.source_from(&settings), priority),
++                .configured(self.musicbrainz.source_from(&settings), priority),
+             cache: self.cache.clone(),
+             priority,
+         })
+diff --git a/server/catalog/src/metadata/upstream.rs b/server/catalog/src/metadata/upstream.rs
+index 098979405..fe1b62464 100644
+--- a/server/catalog/src/metadata/upstream.rs
++++ b/server/catalog/src/metadata/upstream.rs
+@@ -276,7 +276,7 @@ impl Upstream {
+     /// A MusicBrainz client for the configured source, plus the cache
+     /// namespace for that source: switching sources (or bumping its
+     /// generation) starts a fresh namespace, so one source's answers are
+-    /// never served as another's.
++    /// never served after switching. Official may use BrainzMash during outages.
+     pub fn musicbrainz(&self, priority: RequestPriority) -> (CatalogMusicBrainz, String) {
+         // Settings that do not read get a source that sends nothing and a
+         // fixed namespace that no real source shares.
+@@ -288,7 +288,7 @@ impl Upstream {
+             ),
+             None => (MbSource::Unreadable, UNREADABLE_NAMESPACE.to_owned()),
+         };
+-        (musicbrainz.fixed(source, priority), namespace)
++        (musicbrainz.configured(source, priority), namespace)
+     }
+ 
+     /// The ListenBrainz client, or `None` while ListenBrainz reads are
+diff --git a/server/providers/src/musicbrainz/client.rs b/server/providers/src/musicbrainz/client.rs
+index 5491cbce1..413f944f6 100644
+--- a/server/providers/src/musicbrainz/client.rs
++++ b/server/providers/src/musicbrainz/client.rs
+@@ -207,9 +207,19 @@ impl MusicBrainzClient {
+             client: self.clone(),
+             source: Choice::Fixed(source),
+             priority,
++            allow_brainzmash_fallback: false,
+         }
+     }
+ 
++    /// Normal reads against a settings snapshot, with Official outage fallback.
++    /// Connection probes must use `fixed` to test exactly the selected source.
++    #[must_use]
++    pub fn configured(&self, source: MbSource, priority: RequestPriority) -> MusicBrainzView {
++        let mut view = self.fixed(source, priority);
++        view.allow_brainzmash_fallback = true;
++        view
++    }
++
+     /// Reads against the source the settings name at each request, every
+     /// request at `priority`.
+     #[must_use]
+@@ -218,6 +228,7 @@ impl MusicBrainzClient {
+             client: self.clone(),
+             source: Choice::Live(source),
+             priority,
++            allow_brainzmash_fallback: true,
+         }
+     }
+ }
+@@ -236,6 +247,7 @@ pub struct MusicBrainzView {
+     client: MusicBrainzClient,
+     source: Choice,
+     priority: RequestPriority,
++    allow_brainzmash_fallback: bool,
+ }
+ 
+ impl MusicBrainzView {
+@@ -799,17 +811,67 @@ impl MusicBrainzView {
+         Err(refused(last_status))
+     }
+ 
+-    /// One request with status semantics. Returns the redirect hop for the
+-    /// caller to follow (lookups) or reject (searches).
++    /// Keep Official primary; a live outage may ask BrainzMash once through
++    /// its own executor. A stale mirror's 404 never proves absence.
+     async fn get(
+         &self,
+         segments: Vec<String>,
+-        mut params: Vec<(String, String)>,
++        params: Vec<(String, String)>,
+         criticality: Criticality,
+     ) -> Result<WireOutcome, ProviderError> {
+         let source = self.source();
++        let mut result = self.get_from(&source, &segments, params.clone()).await;
++        if self.allow_brainzmash_fallback
++            && matches!(&source, MbSource::Official { .. })
++            && matches!(&result, Err(error) if error.is_retriable())
++            && matches!(self.source(), MbSource::Official { .. })
++        {
++            let fallback = MbSource::BrainzMash {
++                base_url: self.client.brainzmash_root.clone(),
++                binding_valid: true,
++            };
++            match self.get_from(&fallback, &segments, params).await {
++                Ok(WireOutcome::Missing) => {
++                    tracing::debug!(
++                        "BrainzMash fallback has no record; retaining Official failure"
++                    );
++                }
++                Ok(WireOutcome::Found(reply))
++                    if segments.len() == 1 && empty_fallback_page(&reply) =>
++                {
++                    tracing::debug!(
++                        "BrainzMash fallback has an empty page; retaining Official failure"
++                    );
++                }
++                Ok(outcome) => {
++                    tracing::info!(
++                        "MusicBrainz Official unavailable; answered through BrainzMash fallback"
++                    );
++                    result = Ok(outcome);
++                }
++                Err(error) => {
++                    tracing::debug!(%error, "BrainzMash fallback failed; retaining Official failure");
++                }
++            }
++        }
++        match result {
++            Err(error) if criticality == Criticality::BestEffort && error.is_retriable() => {
++                tracing::debug!(%error, "musicbrainz read degraded to absence");
++                Ok(WireOutcome::Degraded)
++            }
++            result => result,
++        }
++    }
++
++    /// One source request, preserving its redirect and absence semantics.
++    async fn get_from(
++        &self,
++        source: &MbSource,
++        segments: &[String],
++        mut params: Vec<(String, String)>,
++    ) -> Result<WireOutcome, ProviderError> {
+         let client = &self.client;
+-        let (executor, base_text) = match &source {
++        let (executor, base_text) = match source {
+             MbSource::Unreadable => {
+                 return Err(ProviderError::NotConfigured {
+                     provider: SOURCE,
+@@ -866,7 +928,7 @@ impl MusicBrainzView {
+         match executor.send(request, self.priority).await {
+             Ok(reply) if (300..400).contains(&reply.status()) => {
+                 let request_url = format!("{}{request_path}", base_text.trim_end_matches('/'));
+-                let hop = redirect_hop(&source, &request_url, &request_path, &reply)?;
++                let hop = redirect_hop(source, &request_url, &request_path, &reply)?;
+                 Ok(WireOutcome::Redirect {
+                     hop: hop.hop,
+                     next_path: hop.next_path,
+@@ -875,12 +937,6 @@ impl MusicBrainzView {
+             }
+             Ok(reply) => Ok(WireOutcome::Found(reply)),
+             Err(ProviderError::NotFound { .. }) => Ok(WireOutcome::Missing),
+-            // A dead or busy provider on a best-effort read is a recorded
+-            // absence; the executor has recorded it.
+-            Err(error) if criticality == Criticality::BestEffort && error.is_retriable() => {
+-                tracing::debug!(%error, "musicbrainz read degraded to absence");
+-                Ok(WireOutcome::Degraded)
+-            }
+             Err(error) => Err(error),
+         }
+     }
+@@ -986,3 +1042,87 @@ struct TextPage<'a> {
+     term: SearchTerm,
+     criticality: Criticality,
+ }
++
++/// Inspect only collection metadata, skipping entity bodies without allocating
++/// them. An empty mirror search or browse cannot prove Official has no matches.
++fn empty_fallback_page(reply: &Reply) -> bool {
++    #[derive(serde::Deserialize)]
++    struct Page {
++        count: Option<serde_json::Value>,
++        #[serde(rename = "release-count")]
++        release_count: Option<serde_json::Value>,
++        #[serde(rename = "release-group-count")]
++        group_count: Option<serde_json::Value>,
++        artists: Option<Vec<serde::de::IgnoredAny>>,
++        recordings: Option<Vec<serde::de::IgnoredAny>>,
++        releases: Option<Vec<serde::de::IgnoredAny>>,
++        #[serde(rename = "release-groups")]
++        groups: Option<Vec<serde::de::IgnoredAny>>,
++    }
++    let Ok(page) = serde_json::from_slice::<Page>(reply.bytes()) else {
++        return false; // The caller's typed decoder reports malformed payloads.
++    };
++    let counts = [page.count, page.release_count, page.group_count];
++    if counts
++        .iter()
++        .flatten()
++        .any(|count| count.as_u64() == Some(0) || count.as_str() == Some("0"))
++    {
++        return true;
++    }
++    if counts.iter().any(Option::is_some) {
++        return false; // An empty final page with a positive total is pagination.
++    }
++    [page.artists, page.recordings, page.releases, page.groups]
++        .iter()
++        .flatten()
++        .any(Vec::is_empty)
++}
++
++#[cfg(test)]
++mod fallback_policy_tests {
++    use super::*;
++    use crate::test_support::ScriptedWire;
++    use crate::{ProviderEndpoints, Providers};
++    use std::sync::Arc;
++
++    #[tokio::test(start_paused = true)]
++    async fn configured_reads_fall_back_but_connection_probes_do_not() {
++        let id = "05029101-be44-4380-83d7-fb4a022c168f";
++        let official = format!("{}/release/{id}", super::super::MB_API_BASE);
++        let mirror = format!("{}/release/{id}", super::super::BRAINZMASH_API_BASE);
++        for configured in [false, true] {
++            let wire = Arc::new(ScriptedWire::new());
++            wire.answer(&official, 503, &[], b"{}");
++            wire.answer(&mirror, 200, &[], format!(r#"{{"id":"{id}"}}"#));
++            let providers = Providers::unpaced_at(
++                wire.clone(),
++                ProviderEndpoints {
++                    musicbrainz: super::super::MB_API_BASE.to_owned(),
++                    brainzmash: super::super::BRAINZMASH_API_BASE.to_owned(),
++                    ..ProviderEndpoints::closed()
++                },
++            );
++            let view = if configured {
++                providers
++                    .musicbrainz
++                    .configured(MbSource::official(), RequestPriority::UserInitiated)
++            } else {
++                providers
++                    .musicbrainz
++                    .fixed(MbSource::official(), RequestPriority::UserInitiated)
++            };
++            let result = view
++                .lookup_release(id, &[], Criticality::BestEffort)
++                .await
++                .unwrap();
++            assert_eq!(result.is_some(), configured);
++            assert_eq!(
++                wire.sent()
++                    .iter()
++                    .any(|r| r.url.as_str().starts_with(&mirror)),
++                configured
++            );
++        }
++    }
++}

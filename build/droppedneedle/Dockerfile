@@ -11,9 +11,9 @@ RUN git init && git remote add origin https://github.com/DroppedNeedle/DroppedNe
 ARG PATCH
 COPY ${PATCH} /tmp/labels.patch
 RUN git apply --check /tmp/labels.patch && git apply /tmp/labels.patch
-COPY droppedneedle-3.4.0-wav-naming.patch /tmp/wav-naming.patch
+COPY droppedneedle-3.5.0-wav-naming.patch /tmp/wav-naming.patch
 RUN git apply --check /tmp/wav-naming.patch && git apply /tmp/wav-naming.patch
-COPY droppedneedle-3.4.0-label-aliases.patch /tmp/label-aliases.patch
+COPY droppedneedle-3.5.0-label-aliases.patch /tmp/label-aliases.patch
 RUN git apply --check /tmp/label-aliases.patch && git apply /tmp/label-aliases.patch
 RUN cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-kernel record_label_aliases --lib \
@@ -31,13 +31,13 @@ RUN cargo test --profile local --locked --manifest-path server/Cargo.toml \
 # Integration checks use a separate stage; the shipping binary is retained
 # before Cargo enables any test-support features.
 FROM build AS tested
-COPY droppedneedle-3.4.0-label-alias-tests.patch /tmp/label-alias-tests.patch
+COPY droppedneedle-3.5.0-label-alias-tests.patch /tmp/label-alias-tests.patch
 RUN git apply --check /tmp/label-alias-tests.patch && git apply /tmp/label-alias-tests.patch \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --test compat record_label_aliases_are_shared_live_and_reversible
 
 # Normalize genre browsing without rewriting indexed tags or music files.
-COPY droppedneedle-3.4.0-genres.patch /tmp/genres.patch
+COPY droppedneedle-3.5.0-genres.patch /tmp/genres.patch
 RUN git apply --check /tmp/genres.patch && git apply /tmp/genres.patch \
     && git apply --reverse --exclude=server/tests/compat/compat_library_journeys.rs /tmp/genres.patch \
     && if cargo test --profile local --locked --manifest-path server/Cargo.toml \
@@ -52,7 +52,8 @@ RUN git apply --check /tmp/genres.patch && git apply /tmp/genres.patch \
       server/catalog/src/local/mod.rs server/catalog/src/local/genres.rs \
       server/catalog/src/local/player.rs server/catalog/src/local/sql.rs \
       server/catalog/src/local/sqlite.rs server/catalog/src/local/store.rs \
-      server/catalog/src/local/stores.rs server/library/src/management/genre.rs \
+      server/catalog/src/local/stores.rs server/catalog/src/local/view/reads.rs \
+      server/catalog/src/local/view/tallies/sql.rs server/library/src/management/genre.rs \
       server/tests/compat/compat_library_journeys.rs \
     && cargo build --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --bin droppedneedle \
@@ -67,7 +68,7 @@ RUN git apply --check /tmp/genres.patch && git apply /tmp/genres.patch \
 
 # Official stays primary; outages may use the pinned BrainzMash executor.
 FROM tested AS fallback
-COPY droppedneedle-3.4.0-musicbrainz-fallback-tests.patch /tmp/fallback-tests.patch
+COPY droppedneedle-3.5.0-musicbrainz-fallback-tests.patch /tmp/fallback-tests.patch
 RUN git apply --check /tmp/fallback-tests.patch && git apply /tmp/fallback-tests.patch \
     && if cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-providers official_fallback --lib > /tmp/fallback-before.log 2>&1; then \
@@ -76,7 +77,7 @@ RUN git apply --check /tmp/fallback-tests.patch && git apply /tmp/fallback-tests
         cat /tmp/fallback-before.log; \
         grep -F 'official_fallback_preserves_identity_and_request_policy ... FAILED' /tmp/fallback-before.log; \
        fi
-COPY droppedneedle-3.4.0-musicbrainz-fallback.patch /tmp/fallback.patch
+COPY droppedneedle-3.5.0-musicbrainz-fallback.patch /tmp/fallback.patch
 RUN git apply --check /tmp/fallback.patch && git apply /tmp/fallback.patch \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-providers --lib \

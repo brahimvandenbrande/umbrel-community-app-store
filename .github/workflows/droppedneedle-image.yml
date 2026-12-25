@@ -30,7 +30,7 @@ jobs:
           workspaces: /tmp/dn/server
       - name: Prove regression then validate provider tests
         run: |
-          git -C /tmp/dn apply "$GITHUB_WORKSPACE/build/droppedneedle/droppedneedle-3.4.0-musicbrainz-fallback-tests.patch"
+          git -C /tmp/dn apply "$GITHUB_WORKSPACE/build/droppedneedle/droppedneedle-3.5.0-musicbrainz-fallback-tests.patch"
           cd /tmp/dn
           if cargo test --profile local --locked --manifest-path server/Cargo.toml -p droppedneedle-providers official_fallback --lib > /tmp/before.log 2>&1; then
             cat /tmp/before.log
@@ -39,7 +39,7 @@ jobs:
             cat /tmp/before.log
             grep -F 'official_fallback_preserves_identity_and_request_policy ... FAILED' /tmp/before.log
           fi
-          git apply "$GITHUB_WORKSPACE/build/droppedneedle/droppedneedle-3.4.0-musicbrainz-fallback.patch"
+          git apply "$GITHUB_WORKSPACE/build/droppedneedle/droppedneedle-3.5.0-musicbrainz-fallback.patch"
           cargo test --profile local --locked --manifest-path server/Cargo.toml -p droppedneedle-providers --lib
   build:
     needs: validate-fallback

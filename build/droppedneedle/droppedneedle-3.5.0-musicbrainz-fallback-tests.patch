@@ -1,0 +1,208 @@
+diff --git a/server/providers/src/musicbrainz_fallback_tests.rs b/server/providers/src/musicbrainz_fallback_tests.rs
+new file mode 100644
+index 000000000..608e82228
+--- /dev/null
++++ b/server/providers/src/musicbrainz_fallback_tests.rs
+@@ -0,0 +1,190 @@
++//! Official outages may use the mirror; mirror lag must never prove absence.
++use crate::musicbrainz::{Criticality, MbSource, MusicBrainzView};
++use crate::test_support::{Scripted, ScriptedWire};
++use crate::{ProviderEndpoints, Providers, RequestPriority, TransportKind};
++use droppedneedle_kernel::runtime_config::sections::MusicBrainzSettings;
++use droppedneedle_kernel::runtime_config::{ConfigStore, Crypto, sections::MbSourceMode};
++use droppedneedle_kernel::test_support::ScratchDir;
++use std::sync::Arc;
++
++const ID: &str = "05029101-be44-4380-83d7-fb4a022c168f";
++const OFFICIAL_URL: &str =
++    "https://musicbrainz.org/ws/2/release/05029101-be44-4380-83d7-fb4a022c168f";
++const MIRROR_URL: &str =
++    "https://api.brainzmash.cc/ws/2/release/05029101-be44-4380-83d7-fb4a022c168f";
++fn answer(status: u16) -> Scripted {
++    Scripted::Answer {
++        status,
++        headers: vec![],
++        body: format!(r#"{{"id":"{ID}"}}"#).into_bytes(),
++    }
++}
++fn live(wire: Arc<ScriptedWire>) -> (MusicBrainzView, ScratchDir) {
++    let dir = ScratchDir::new("mb-fallback").unwrap();
++    let store = ConfigStore::scratch(&dir, Crypto::from_key_bytes(&[7; 32]).unwrap()).unwrap();
++    store
++        .save_blocking(MusicBrainzSettings {
++            source_mode: MbSourceMode::Official,
++            selected_source_mode: MbSourceMode::Official,
++            ..MusicBrainzSettings::default()
++        })
++        .unwrap();
++    let providers = Providers::unpaced_at(
++        wire,
++        ProviderEndpoints {
++            musicbrainz: crate::musicbrainz::MB_API_BASE.to_owned(),
++            brainzmash: crate::musicbrainz::BRAINZMASH_API_BASE.to_owned(),
++            ..ProviderEndpoints::closed()
++        },
++    );
++    let view = providers.musicbrainz.live(
++        providers.musicbrainz.live_source(store.live()),
++        RequestPriority::UserInitiated,
++    );
++    (view, dir)
++}
++#[tokio::test(start_paused = true)]
++async fn official_fallback_preserves_identity_and_request_policy() {
++    for failure in [
++        answer(503),
++        answer(429),
++        answer(500),
++        Scripted::Transport(TransportKind::Connect),
++        Scripted::Transport(TransportKind::Timeout),
++    ] {
++        let wire = Arc::new(ScriptedWire::new());
++        wire.on(crate::executor::Method::Get, OFFICIAL_URL, failure);
++        wire.on(crate::executor::Method::Get, MIRROR_URL, answer(200));
++        let (view, _dir) = live(wire.clone());
++        let result = view
++            .lookup_release(ID, &["recordings", "labels"], Criticality::IdentityCritical)
++            .await
++            .unwrap()
++            .unwrap();
++        assert_eq!(result.entity.id, ID);
++        let sent = wire.sent();
++        assert!(sent.first().unwrap().url.as_str().starts_with(OFFICIAL_URL));
++        let fallback = sent.last().unwrap();
++        assert!(fallback.url.as_str().starts_with(MIRROR_URL));
++        assert_eq!(fallback.query("inc").as_deref(), Some("labels+recordings"));
++        assert_eq!(fallback.query("fmt").as_deref(), Some("json"));
++        assert!(matches!(view.source(), MbSource::Official { .. }));
++    }
++    for status in [200, 400, 401, 403, 404] {
++        let wire = Arc::new(ScriptedWire::new());
++        wire.on(crate::executor::Method::Get, OFFICIAL_URL, answer(status));
++        let (view, _dir) = live(wire.clone());
++        let _ = view
++            .lookup_release(ID, &[], Criticality::IdentityCritical)
++            .await;
++        assert!(
++            wire.sent()
++                .iter()
++                .all(|r| r.url.as_str().starts_with(OFFICIAL_URL)),
++            "status {status} must not fall back"
++        );
++    }
++    for status in [404, 503] {
++        let wire = Arc::new(ScriptedWire::new());
++        wire.on(crate::executor::Method::Get, OFFICIAL_URL, answer(503));
++        wire.on(crate::executor::Method::Get, MIRROR_URL, answer(status));
++        let (view, _dir) = live(wire);
++        let error = view
++            .lookup_release(ID, &[], Criticality::IdentityCritical)
++            .await
++            .err()
++            .expect("a stale or dead mirror must keep the original outage");
++        assert!(error.is_retriable());
++    }
++}
++
++#[tokio::test(start_paused = true)]
++async fn official_fallback_does_not_turn_stale_empty_pages_into_absence() {
++    for body in [
++        r#"{"count":0,"releases":[]}"#,
++        r#"{"count":"0","releases":[]}"#,
++        r#"{"releases":[]}"#,
++    ] {
++        let wire = Arc::new(ScriptedWire::new());
++        wire.on(
++            crate::executor::Method::Get,
++            &format!("{}/release", crate::musicbrainz::MB_API_BASE),
++            answer(503),
++        );
++        wire.answer(
++            &format!("{}/release", crate::musicbrainz::BRAINZMASH_API_BASE),
++            200,
++            &[],
++            body,
++        );
++        let (view, _dir) = live(wire);
++        let error = view
++            .search_releases(
++                "New album",
++                "Various Artists",
++                25,
++                Criticality::IdentityCritical,
++            )
++            .await
++            .err()
++            .expect("an empty mirror cannot establish absence");
++        assert!(error.is_retriable());
++    }
++    let wire = Arc::new(ScriptedWire::new());
++    wire.answer(
++        &format!("{}/release", crate::musicbrainz::MB_API_BASE),
++        503,
++        &[],
++        "{}",
++    );
++    wire.answer(
++        &format!("{}/release", crate::musicbrainz::BRAINZMASH_API_BASE),
++        200,
++        &[],
++        r#"{"release-count":0,"release-offset":0,"releases":[]}"#,
++    );
++    let (view, _dir) = live(wire);
++    assert!(
++        view.browse_artist_releases(ID, 25, 0, Criticality::IdentityCritical)
++            .await
++            .unwrap_err()
++            .is_retriable()
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn official_fallback_preserves_results_pagination_and_official_absence() {
++    for (status, count, hits, offset) in [(503, 1, 1, 0), (503, 1, 0, 1), (200, 0, 0, 0)] {
++        let wire = Arc::new(ScriptedWire::new());
++        wire.answer(
++            &format!("{}/release", crate::musicbrainz::MB_API_BASE),
++            status,
++            &[],
++            r#"{"count":0,"releases":[]}"#,
++        );
++        let releases = if hits == 1 {
++            format!(r#"[{{"id":"{ID}"}}]"#)
++        } else {
++            "[]".to_owned()
++        };
++        wire.answer(
++            &format!("{}/release", crate::musicbrainz::BRAINZMASH_API_BASE),
++            200,
++            &[],
++            format!(r#"{{"count":{count},"offset":{offset},"releases":{releases}}}"#),
++        );
++        let (view, _dir) = live(wire);
++        let page = view
++            .search_release_editions(
++                "New album",
++                "Various Artists",
++                25,
++                offset,
++                Criticality::IdentityCritical,
++            )
++            .await
++            .unwrap();
++        assert_eq!(page.count, count);
++        assert_eq!(page.items.len(), hits);
++    }
++}
+diff --git a/server/providers/src/test_support.rs b/server/providers/src/test_support.rs
+index c7127d87e..699ceae51 100644
+--- a/server/providers/src/test_support.rs
++++ b/server/providers/src/test_support.rs
+@@ -329,3 +329,7 @@ impl Providers {
+         )
+     }
+ }
++
++#[cfg(test)]
++#[path = "musicbrainz_fallback_tests.rs"]
++mod musicbrainz_fallback_tests;

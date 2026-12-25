@@ -1,0 +1,152 @@
+diff --git a/docs/library-management.md b/docs/library-management.md
+index b036aeff8..ff662e43f 100644
+--- a/docs/library-management.md
++++ b/docs/library-management.md
+@@ -448,3 +448,8 @@ If the server stops during a run, at the next start each album whose files were
+ If DroppedNeedle ever stops in the middle of writing files and can't tell for sure how to finish or undo it, it leaves everything in place and shows a warning banner on the Library Management page with the write's folder and file count. Select **Check and close**. A file that still holds what the write put there, what was there before it, or nothing (you undid it by hand or removed it) closes straight away. So does a file that holds the bytes DroppedNeedle recorded for that path from a later write of its own, such as an organize, tag edit, artwork embed, ReplayGain write or accepted hand-back. If any file holds bytes that match neither this write nor DroppedNeedle's record, DroppedNeedle lists those files and asks once before keeping them as they are. Nothing on disk changes and closing records what it found and starts a scan. Until then, scans leave the write's tracks as they are, with their plays and favorites, even when their files are missing, and do not list a file the write moved as a new track. Once the write is closed, a scan can follow the move or mark those tracks missing, download-client cleanup and re-import of that download can finish, and the album can be forgotten when it has no files left. A file that cannot be checked because its library folder is unavailable, a symlink or non-regular file sits at its path, or it cannot be read is refused with the problem named; fix the folder or file and try again.
+ 
+ A write recovery has been retrying for more than a day (a library folder that is missing, read-only or full) keeps trying. Every few hours DroppedNeedle also looks through each library folder for hidden working files (their names start with `.droppedneedle-management-`) that are more than a day old and that no write accounts for, which a power cut can leave behind. It reports them as leftover temporary files, keeps the list across restarts, and never deletes or moves one itself. A folder it could not read, or found empty (a disk or share that is not mounted), keeps its earlier list and is looked through once it can be, and a file you delete leaves the list within minutes. After that start and an id, each name carries the file's own name, cut short if it is long. A name ending in `.bak` is a file as it was before the write and is complete; one ending in `.tmp`, or with `.staging` before the file type, is a copy that was still being made and may be cut short. If the file with the normal name beside it plays, delete the hidden one; if it is missing, copy the hidden one to the normal name and check it plays before deleting anything.
++
++WAV files use the profile's planned metadata for naming, including the matched
++track number and artist. Their embedded tags remain unchanged because WAV tag
++writing is unsupported. Formats that support tags are named from the tags the
++file will actually hold.
+diff --git a/server/library/src/management/planner.rs b/server/library/src/management/planner.rs
+index 0fc8c3d70..b6a479ab3 100644
+--- a/server/library/src/management/planner.rs
++++ b/server/library/src/management/planner.rs
+@@ -1266,7 +1266,7 @@ fn plan_file(
+         release,
+         track,
+         release_track,
+-        &tag_plan.desired,
++        &tag_plan.naming,
+         album_freed,
+     )?;
+     let (dest_root, dest_rel) =
+diff --git a/server/library/src/management/profile.rs b/server/library/src/management/profile.rs
+index 1d1176d3c..ed0e9578c 100644
+--- a/server/library/src/management/profile.rs
++++ b/server/library/src/management/profile.rs
+@@ -895,8 +895,10 @@ fn custom_target_warnings(program: &[Statement], script_name: &str, warnings: &m
+ pub struct TagPlan {
+     /// What to write: changed fields only.
+     pub updates: TagUpdates,
+-    /// Every tag field after the plan, for display and naming.
++    /// Every tag field after the plan, for display and writing.
+     pub desired: BTreeMap<String, Vec<String>>,
++    /// Naming metadata, including planned fields a read-only container cannot store.
++    pub naming: BTreeMap<String, Vec<String>>,
+     pub mutations: Vec<FieldMutation>,
+     pub warnings: Vec<String>,
+     /// Native items outside the managed fields a scrub removes, with the
+@@ -1370,6 +1372,7 @@ pub fn plan_tags(
+             scrubbed.push((key.clone(), values.clone()));
+         }
+     }
++    let naming = (!writable).then(|| desired.clone());
+     if !writable && !updates.is_empty() {
+         warnings.push(format!(
+             "Tags cannot be written to {} files, so only the file's path is managed.",
+@@ -1436,9 +1439,11 @@ pub fn plan_tags(
+             }
+         }
+     }
++    let naming = naming.unwrap_or_else(|| desired.clone());
+     Ok(TagPlan {
+         updates,
+         desired,
++        naming,
+         mutations,
+         warnings,
+         scrubbed,
+@@ -2214,6 +2219,89 @@ mod tests {
+         PathCompatibilitySettings, RelationshipType,
+     };
+ 
++    #[test]
++    fn wav_naming_uses_matched_metadata_without_writing_tags() {
++        use crate::matching::model::{CreditedArtist, ReleaseMedium};
++
++        let mut settings = settings::initial_settings();
++        settings.profiles.push(settings::picard_style_organizer_profile());
++        let pinned = pin(&settings, settings::PICARD_ORGANIZER_PROFILE_ID, None).expect("pinned");
++        let artist = CreditedArtist {
++            name: "Claudio PRC".to_owned(),
++            ..CreditedArtist::default()
++        };
++        let release = Release {
++            title: "Clear Depths E.P.".to_owned(),
++            artists: vec![artist.clone()],
++            date: Some("2011".to_owned()),
++            labels: vec!["Prologue".to_owned()],
++            catalog_numbers: vec!["PRG008".to_owned()],
++            media: vec![ReleaseMedium {
++                position: 1,
++                track_count: 2,
++                ..ReleaseMedium::default()
++            }],
++            ..Release::default()
++        };
++        let empty: TagDocument = serde_json::from_value(serde_json::json!({
++            "managed": {}, "custom": {}
++        }))
++        .expect("document");
++        let source = "{albumartist}/[{catalog_number}] {album} [{label}] [{year}]/{track:02d} - {artist} - {title}.{ext}";
++        for (position, title) in [(1, "Clear Depths (Reshape)"), (2, "Clear Depths (Variation)")] {
++            let track = ReleaseTrack {
++                title: title.to_owned(),
++                artists: vec![artist.clone()],
++                disc: 1,
++                position,
++                ..ReleaseTrack::default()
++            };
++            let render = |format, writable| {
++                let plan = plan_tags(
++                    &pinned,
++                    &CompiledScripts::new(&pinned),
++                    &FileInput {
++                        release: &release,
++                        track: &track,
++                        doc: &empty,
++                        format,
++                        id3v23: false,
++                        writable,
++                        overrides: &Overrides::default(),
++                        extras: &AlbumExtras::default(),
++                        track_id: "track",
++                        lyrics: &LyricsAnswer::Off,
++                    },
++                )
++                .expect("planned");
++                if !writable {
++                    assert!(plan.updates.is_empty());
++                    assert!(plan.mutations.is_empty());
++                    assert!(plan.desired.is_empty(), "WAV tags remain empty");
++                } else {
++                    assert_eq!(plan.naming, plan.desired);
++                }
++                let facts = NamingFacts {
++                    extension: format,
++                    ..naming_facts("")
++                };
++                script::render_path(
++                    source,
++                    &naming_variables(&plan.naming, &facts),
++                    &PathCompatibilitySettings::default(),
++                    "/music",
++                )
++                .expect("rendered")
++            };
++            let wav = render("wav", false);
++            assert_eq!(wav, render("flac", true).replace(".flac", ".wav"));
++            assert_eq!(
++                wav,
++                format!("Claudio PRC/[PRG008] Clear Depths E.P. [Prologue] [2011]/{position:02} - Claudio PRC - {title}.wav")
++            );
++        }
++    }
++
+     /// Naming facts for a file with nothing known about it but its
+     /// primary album artist.
+     fn naming_facts(primary_album_artist: &str) -> NamingFacts<'static> {
