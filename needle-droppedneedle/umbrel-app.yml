@@ -28,10 +28,10 @@ environment:
     note: Completed slskd downloads as seen inside DroppedNeedle. Must match slskd's completed folder.
 category: media
 name: DroppedNeedle
-version: "3.4.0-labels.5"
+version: "3.5.0-labels.2"
 tagline: Request, discover, and play your music
 description: >-
-  Connect a running slskd in Settings > Download Client using its internal URL
+  Connect a running slskd in Settings > Sources using its internal URL
   and API key. Existing Mathieu slskd users can use
   http://mathieu-slskd_server_1:5030. For a fresh installation, install slskd
   from this store first and use http://needle-slskd_server_1:5030.
@@ -47,16 +47,13 @@ description: >-
   and file completed downloads, discover albums, and play your library.
   slskd is a separate optional app so an existing installation can be reused.
 releaseNotes: >-
-  Official MusicBrainz reads now fall back to BrainzMash during connection
-  failures, timeouts, rate limits and server errors. Official stays selected
-  and is tried again on subsequent reads. Permanent errors and connection
-  probes stay on their selected source. If the mirror has not synchronized
-  a newly added release, missing records and empty searches preserve the
-  temporary outage instead of treating the release as absent. Cover Art Archive requests are
-  unchanged. Retains canonical genre browsing, shared record-label aliases
-  and WAV naming fixes. Both architectures run provider, MusicBrainz
-  integration, frontend and startup checks. No database migration or rescan
-  is needed.
+  Upgrade to DroppedNeedle 3.5.0 with per-user libraries, shared listening Jams,
+  a customizable Home board, compound smart playlists and redesigned Settings.
+  Retains shared record-label aliases, canonical genre browsing, WAV naming
+  fixes and Official MusicBrainz outage fallback to BrainzMash. Genre counts
+  follow each user's library view. This release runs 35 database migrations
+  from schema 202 to 237 after a verified pre-upgrade backup. Downgrading to
+  3.4.0 requires restoring its matching database backup and config. The ARM64 build runs regression tests, frontend checks and startup health checks.
 
 developer: DroppedNeedle
 website: https://droppedneedle.com
