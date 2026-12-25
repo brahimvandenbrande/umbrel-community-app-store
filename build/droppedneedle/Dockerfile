@@ -98,7 +98,7 @@ RUN git apply --check /tmp/fallback.patch && git apply /tmp/fallback.patch \
 FROM fallback AS legacy-genres
 COPY droppedneedle-3.5.0-legacy-genre-tests.patch /tmp/legacy-genre-tests.patch
 RUN git apply --check /tmp/legacy-genre-tests.patch && git apply /tmp/legacy-genre-tests.patch \
-    && if cargo test --profile local --locked --manifest-path server/Cargo.toml \
+    && if cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging > /tmp/legacy-before.log 2>&1; then \
         cat /tmp/legacy-before.log; exit 1; \
        else \
@@ -112,7 +112,7 @@ RUN git apply --check /tmp/legacy-genre.patch && git apply /tmp/legacy-genre.pat
       -p droppedneedle --bin droppedneedle \
     && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
     && /src/droppedneedle-production --print-openapi > /src/openapi.json \
-    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+    && cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging
 
 FROM node:26.14.0-bookworm-slim AS frontend
