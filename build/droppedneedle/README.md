@@ -17,7 +17,9 @@ build checks two distinct WAV tracks against their FLAC counterparts and
 verifies that WAV tag writes remain empty.
 
 The manual **Publish DroppedNeedle labels image** workflow builds on native
-ARM64 and AMD64 runners with Rust 1.100.0 on Debian Bookworm. It checks that
+ARM64 and AMD64 runners with Rust 1.100.0 on Debian Bookworm. Server
+integration test harnesses use opt-level 0 and share a cache checkpoint. The
+packaged production server uses the optimized local profile. It checks that
 the patch applies, runs the label extraction and serialization tests and the
 upstream version comparison tests, and builds the server. Each resulting image
 must pass its startup health check before publication. The final image index

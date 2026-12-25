@@ -28,23 +28,23 @@ RUN cargo test --profile local --locked --manifest-path server/Cargo.toml \
     && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
     && /src/droppedneedle-production --print-openapi > /src/openapi.json
 
-# Integration checks use a separate stage; the shipping binary is retained
-# before Cargo enables any test-support features.
-FROM build AS tested
+# Cache the shared integration dependencies before patch regression checks.
+FROM build AS aliases-verified
 COPY droppedneedle-3.5.0-label-module.patch /tmp/label-module.patch
 RUN git apply --check /tmp/label-module.patch && git apply /tmp/label-module.patch \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-compat record_label --lib
 COPY droppedneedle-3.5.0-label-alias-tests.patch /tmp/label-alias-tests.patch
 RUN git apply --check /tmp/label-alias-tests.patch && git apply /tmp/label-alias-tests.patch \
-    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+    && cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --test compat record_label_aliases_are_shared_live_and_reversible
 
 # Normalize genre browsing without rewriting indexed tags or music files.
+FROM aliases-verified AS tested
 COPY droppedneedle-3.5.0-genres.patch /tmp/genres.patch
 RUN git apply --check /tmp/genres.patch && git apply /tmp/genres.patch \
     && git apply --reverse --exclude=server/tests/compat/compat_library_journeys.rs /tmp/genres.patch \
-    && if cargo test --profile local --locked --manifest-path server/Cargo.toml \
+    && if cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging > /tmp/genre-before.log 2>&1; then \
         cat /tmp/genre-before.log; exit 1; \
        else \
@@ -59,15 +59,11 @@ RUN git apply --check /tmp/genres.patch && git apply /tmp/genres.patch \
       server/catalog/src/local/stores.rs server/catalog/src/local/view/reads.rs \
       server/catalog/src/local/view/tallies/sql.rs server/library/src/management/genre.rs \
       server/tests/compat/compat_library_journeys.rs \
-    && cargo build --profile local --locked --manifest-path server/Cargo.toml \
-      -p droppedneedle --bin droppedneedle \
-    && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
-    && /src/droppedneedle-production --print-openapi > /src/openapi.json \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-library management::genre --lib \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle-catalog genre_browsing --lib \
-    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+    && cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging
 
 # Official stays primary; outages may use the pinned BrainzMash executor.
@@ -87,11 +83,7 @@ RUN git apply --check /tmp/fallback.patch && git apply /tmp/fallback.patch \
       -p droppedneedle-providers --lib \
     && cargo test --manifest-path server/Cargo.toml -p droppedneedle-gates \
     && bash server/scripts/library-file-gate.sh \
-    && cargo build --profile local --locked --manifest-path server/Cargo.toml \
-      -p droppedneedle --bin droppedneedle \
-    && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
-    && /src/droppedneedle-production --print-openapi > /src/openapi.json \
-    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+    && cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --test server providers_musicbrainz
 
 # Legacy indexed tags remain visible when a track has no child genre rows.
@@ -108,12 +100,14 @@ RUN git apply --check /tmp/legacy-genre-tests.patch && git apply /tmp/legacy-gen
        fi
 COPY droppedneedle-3.5.0-legacy-genre.patch /tmp/legacy-genre.patch
 RUN git apply --check /tmp/legacy-genre.patch && git apply /tmp/legacy-genre.patch \
+    && cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging \
+    && cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --test compat record_label_aliases_are_shared_live_and_reversible \
     && cargo build --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --bin droppedneedle \
     && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
-    && /src/droppedneedle-production --print-openapi > /src/openapi.json \
-    && cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
-      -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging
+    && /src/droppedneedle-production --print-openapi > /src/openapi.json
 
 FROM node:26.14.0-bookworm-slim AS frontend
 WORKDIR /app/frontend
