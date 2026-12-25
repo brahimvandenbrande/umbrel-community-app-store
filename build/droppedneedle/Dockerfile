@@ -94,13 +94,34 @@ RUN git apply --check /tmp/fallback.patch && git apply /tmp/fallback.patch \
     && cargo test --profile local --locked --manifest-path server/Cargo.toml \
       -p droppedneedle --test server providers_musicbrainz
 
+# Legacy indexed tags remain visible when a track has no child genre rows.
+FROM fallback AS legacy-genres
+COPY droppedneedle-3.5.0-legacy-genre-tests.patch /tmp/legacy-genre-tests.patch
+RUN git apply --check /tmp/legacy-genre-tests.patch && git apply /tmp/legacy-genre-tests.patch \
+    && if cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging > /tmp/legacy-before.log 2>&1; then \
+        cat /tmp/legacy-before.log; exit 1; \
+       else \
+        cat /tmp/legacy-before.log; \
+        grep -F 'genre_browsing_is_canonical_counted_and_filterable_without_retagging ... FAILED' /tmp/legacy-before.log; \
+        grep -F 'legacy genre metadata survives missing child rows' /tmp/legacy-before.log; \
+       fi
+COPY droppedneedle-3.5.0-legacy-genre.patch /tmp/legacy-genre.patch
+RUN git apply --check /tmp/legacy-genre.patch && git apply /tmp/legacy-genre.patch \
+    && cargo build --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --bin droppedneedle \
+    && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
+    && /src/droppedneedle-production --print-openapi > /src/openapi.json \
+    && cargo test --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --test compat genre_browsing_is_canonical_counted_and_filterable_without_retagging
+
 FROM node:26.14.0-bookworm-slim AS frontend
 WORKDIR /app/frontend
-COPY --from=fallback /src/frontend/package.json /src/frontend/pnpm-lock.yaml /src/frontend/pnpm-workspace.yaml /src/frontend/.npmrc ./
+COPY --from=legacy-genres /src/frontend/package.json /src/frontend/pnpm-lock.yaml /src/frontend/pnpm-workspace.yaml /src/frontend/.npmrc ./
 RUN npm install -g --no-audit --no-fund "$(node -p "require('./package.json').packageManager")" \
     && pnpm install --frozen-lockfile
-COPY --from=fallback /src/frontend/ ./
-COPY --from=fallback /src/openapi.json /app/openapi.json
+COPY --from=legacy-genres /src/frontend/ ./
+COPY --from=legacy-genres /src/openapi.json /app/openapi.json
 ENV DROPPEDNEEDLE_BASE_PATH_PLACEHOLDER=1
 RUN pnpm exec openapi-typescript /app/openapi.json -o src/lib/api/v3/openapi.d.ts \
     && pnpm check \
@@ -111,10 +132,10 @@ FROM ${UPSTREAM_IMAGE}
 ARG COMMIT_TAG
 ARG VCS_REF
 ENV COMMIT_TAG=${COMMIT_TAG}
-COPY --from=fallback --chmod=0755 /src/droppedneedle-production /usr/local/bin/droppedneedle
+COPY --from=legacy-genres --chmod=0755 /src/droppedneedle-production /usr/local/bin/droppedneedle
 COPY --from=frontend /app/frontend/build /app/static
 COPY --from=frontend /app/NOTICES-web-ui.txt /usr/share/doc/droppedneedle/NOTICES-web-ui.txt
-COPY --from=fallback /src/openapi.json /usr/share/doc/droppedneedle/needle-labels/openapi.json
+COPY --from=legacy-genres /src/openapi.json /usr/share/doc/droppedneedle/needle-labels/openapi.json
 COPY --from=frontend /app/frontend/src/lib/api/v3/openapi.d.ts /usr/share/doc/droppedneedle/needle-labels/openapi.d.ts
 COPY *.patch release.json README.md LICENSE-AGPLv3.txt /usr/share/doc/droppedneedle/needle-labels/
 LABEL org.opencontainers.image.source="https://github.com/brahimvandenbrande/umbrel-community-app-store" \

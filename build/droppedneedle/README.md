@@ -23,10 +23,10 @@ upstream version comparison tests, and builds the server. Each resulting image
 must pass its startup health check before publication. The final image index
 is published only after both architectures succeed.
 
-`COMMIT_TAG` uses `v3.5.0+needle.labels.1`: build metadata identifies our patch
+`COMMIT_TAG` uses `v3.5.0+needle.labels.2`: build metadata identifies our patch
 without marking 3.5.0 as a prerelease. Upstream's version checker ignores build
 metadata, so it still reports a future upstream release correctly. Docker tags
-cannot contain `+`; the registry tag and Umbrel package use `3.5.0-labels.1`.
+cannot contain `+`; the registry tag and Umbrel package use `3.5.0-labels.2`.
 
 ## Upgrade from 3.4.0
 
@@ -88,6 +88,9 @@ Track and album counts deduplicate membership, and genre filters resolve every
 original spelling. Original tags, indexed metadata and music files stay intact;
 no database migration or file rescan is needed. Rolling back the image restores
 the original presentation. Clients must refresh their cached genre lists.
+
+Player metadata also retains the stored legacy genre when child genre rows
+are missing. The build proves this regression before applying its fix.
 
 The build checks normalization and unique counts, then exercises Subsonic genre
 lists, song and album filters, native library filters, legacy tag fallback and

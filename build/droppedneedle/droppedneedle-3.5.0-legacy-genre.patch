@@ -1,0 +1,15 @@
+diff --git a/server/catalog/src/local/sql.rs b/server/catalog/src/local/sql.rs
+index 32c9e286b..8320b5c59 100644
+--- a/server/catalog/src/local/sql.rs
++++ b/server/catalog/src/local/sql.rs
+@@ -1197,8 +1197,8 @@ droppedneedle_kernel::sql! {
+           THEN COALESCE(NULLIF(a.album_artist_name, ''), NULLIF(t.album_artist_name, ''), an.display_name) \
+           ELSE COALESCE(an.display_name, t.album_artist_name, a.album_artist_name) END AS album_artist_name, \
+          t.disc_number AS disc_number, t.track_number AS track_number, t.year AS year, \
+-         (SELECT group_concat(name, char(31)) FROM (SELECT g.name AS name FROM local_track_genres g \
+-         WHERE g.local_track_id = t.id ORDER BY g.position)) AS genres, \
++         COALESCE(NULLIF((SELECT group_concat(name, char(31)) FROM (SELECT g.name AS name FROM local_track_genres g \
++         WHERE g.local_track_id = t.id ORDER BY g.position)), ''), t.genre) AS genres, \
+          t.duration_seconds AS duration_seconds, \
+          LOWER(t.file_format) AS format, t.bit_rate AS bit_rate, t.sample_rate AS sample_rate, \
+          t.bit_depth AS bit_depth, t.channels AS channels, t.file_size_bytes AS file_size_bytes, \

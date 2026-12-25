@@ -1,0 +1,14 @@
+diff --git a/server/tests/compat/compat_library_journeys.rs b/server/tests/compat/compat_library_journeys.rs
+index 916e213be..b84eb7bc3 100644
+--- a/server/tests/compat/compat_library_journeys.rs
++++ b/server/tests/compat/compat_library_journeys.rs
+@@ -5653,6 +5653,9 @@ async fn genre_browsing_is_canonical_counted_and_filterable_without_retagging()
+         assert_eq!(songs["subsonic-response"]["status"], "ok", "{songs}");
+         let count = songs["subsonic-response"]["songsByGenre"]["song"].as_array().map_or(0, Vec::len);
+         assert_eq!(count, expected, "{genre}: {songs}");
++        if genre == "Ambient" {
++            assert_eq!(songs["subsonic-response"]["songsByGenre"]["song"][0]["genre"], "Ambient", "legacy genre metadata survives missing child rows: {songs}");
++        }
+         let (_, albums) = rig.app.call("GET", &rest(&format!("getAlbumList2?type=byGenre&genre={genre}&size=100"), &auth), &[], None).await;
+         assert_eq!(albums["subsonic-response"]["status"], "ok", "{albums}");
+         if expected > 0 {
