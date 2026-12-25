@@ -45,13 +45,13 @@ expected = f'{release["image"]}:{tag}@sha256:'
 require(
     release["image"] == "ghcr.io/brahimvandenbrande/droppedneedle"
     and re.fullmatch(re.escape(expected) + r"[0-9a-f]{64}", compose["services"]["server"]["image"]),
-    "DroppedNeedle must use our patched GHCR image, pinned by tag and multi-platform digest",
+    "DroppedNeedle must use our patched GHCR image, pinned by tag and image digest",
 )
 require(bool(manifest.get("releaseNotes")), "Describe the patched package update in releaseNotes")
 print(f'Package uses pinned labels image: {compose["services"]["server"]["image"]}')
 
 if "--registry" in sys.argv:
-    # Umbrel must be able to pull without registry credentials on either CPU.
+    # Umbrel must be able to pull without registry credentials on the supported ARM64 CPU.
     repository = release["image"].removeprefix("ghcr.io/")
     with urlopen(f"https://ghcr.io/token?service=ghcr.io&scope=repository:{repository}:pull", timeout=30) as response:
         token = json.load(response)["token"]
@@ -80,7 +80,7 @@ if "--registry" in sys.argv:
         for entry in index.get("manifests", [])
         if entry.get("platform", {}).get("os") == "linux"
     }
-    require(set(platforms) == {"arm64", "amd64"}, "Publish both ARM64 and AMD64 before updating the package")
+    require(set(platforms) == {"arm64"}, "Publish the ARM64 image before updating the package")
     for arch, image_digest in platforms.items():
         image, _ = registry(f"manifests/{image_digest}")
         config, _ = registry(f'blobs/{image["config"]["digest"]}')
@@ -96,4 +96,4 @@ if "--registry" in sys.argv:
             and f'COMMIT_TAG={release["commit_tag"]}' in config["config"].get("Env", []),
             f"Patched version metadata is missing or incorrect for {arch}",
         )
-    print("Anonymous registry access, both architectures, source and version metadata verified")
+    print("Anonymous registry access, ARM64 architecture, source and version metadata verified")

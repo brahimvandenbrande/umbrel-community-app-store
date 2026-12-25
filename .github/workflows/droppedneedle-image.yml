@@ -50,8 +50,6 @@ jobs:
         include:
           - arch: arm64
             runner: ubuntu-24.04-arm
-          - arch: amd64
-            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -165,11 +163,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish multi-platform image
+      - name: Publish ARM64 image
         run: |
           image=$(python3 -c 'import json; print(json.load(open("build/droppedneedle/release.json"))["image"])')
           tag=$(python3 -c 'import json; print(json.load(open("build/droppedneedle/release.json"))["tag"])')
           suffix="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           docker buildx imagetools create --tag "${image}:${tag}" \
-            "${image}:${tag}-arm64-${suffix}" "${image}:${tag}-amd64-${suffix}"
+            "${image}:${tag}-arm64-${suffix}"
           docker buildx imagetools inspect "${image}:${tag}" | tee -a "$GITHUB_STEP_SUMMARY"

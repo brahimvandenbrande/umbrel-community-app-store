@@ -17,13 +17,13 @@ build checks two distinct WAV tracks against their FLAC counterparts and
 verifies that WAV tag writes remain empty.
 
 The manual **Publish DroppedNeedle labels image** workflow builds on native
-ARM64 and AMD64 runners with Rust 1.100.0 on Debian Bookworm. Server
+an ARM64 runner with Rust 1.100.0 on Debian Bookworm. Server
 integration test harnesses use opt-level 0 and share a cache checkpoint. The
 packaged production server uses the optimized local profile. It checks that
 the patch applies, runs the label extraction and serialization tests and the
-upstream version comparison tests, and builds the server. Each resulting image
-must pass its startup health check before publication. The final image index
-is published only after both architectures succeed.
+upstream version comparison tests, and builds the server. The ARM64 image
+must pass its startup health check before publication. This package targets
+ARM64 Umbrel devices only; AMD64 images are not built.
 
 `COMMIT_TAG` uses `v3.5.0+needle.labels.2`: build metadata identifies our patch
 without marking 3.5.0 as a prerelease. Upstream's version checker ignores build
@@ -49,11 +49,11 @@ new per-user library visibility rules. Existing label aliases are preserved.
 4. Commit and push the build sources, then run the image workflow. A failed
    patch, test, build, or startup check blocks publication of the final tag.
 5. Ensure the GHCR package is public. Verify an anonymous pull and confirm
-   that the published image index contains both supported architectures.
+   that the published image index contains only the supported ARM64 architecture.
 6. Pin `needle-droppedneedle/docker-compose.yml` to the new tag **and image
    index digest**, and update `version` and `releaseNotes` in `umbrel-app.yml`.
    Run `python3 build/droppedneedle/check-package.py --registry` with PyYAML
-   installed. This also verifies anonymous registry access, both architectures,
+   installed. This also verifies anonymous registry access, the ARM64 architecture,
    and the patched image's source and version metadata.
    Commit and push the package update, then install it through Umbrel.
 7. Check label browsing, album details and playback after updating. A rollback
