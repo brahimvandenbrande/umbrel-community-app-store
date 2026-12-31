@@ -109,6 +109,28 @@ RUN git apply --check /tmp/legacy-genre.patch && git apply /tmp/legacy-genre.pat
     && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
     && /src/droppedneedle-production --print-openapi > /src/openapi.json
 
+# Grouping locks preserve placement while proven explicit artist credits refresh.
+FROM legacy-genres AS artist-credits
+COPY droppedneedle-3.5.0-artist-credits-tests.patch /tmp/artist-credits-tests.patch
+RUN git apply --check /tmp/artist-credits-tests.patch && git apply /tmp/artist-credits-tests.patch \
+    && if cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --test library rescan_files_recovers_slashed_id3v23_artists_and_links_them > /tmp/artist-credits-before.log 2>&1; then \
+        cat /tmp/artist-credits-before.log; exit 1; \
+       else \
+        cat /tmp/artist-credits-before.log; \
+        grep -F 'rescan_files_recovers_slashed_id3v23_artists_and_links_them ... FAILED' /tmp/artist-credits-before.log; \
+       fi
+COPY droppedneedle-3.5.0-artist-credits.patch /tmp/artist-credits.patch
+RUN git apply --check /tmp/artist-credits.patch && git apply /tmp/artist-credits.patch \
+    && cargo test --profile local --config 'profile.local.package.droppedneedle.opt-level=0' --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --test library rescan_files_recovers_slashed_id3v23_artists_and_links_them \
+    && cargo test --manifest-path server/Cargo.toml -p droppedneedle-gates \
+    && server/scripts/library-file-gate.sh \
+    && cargo build --profile local --locked --manifest-path server/Cargo.toml \
+      -p droppedneedle --bin droppedneedle \
+    && install -m 0755 /src/server/target/local/droppedneedle /src/droppedneedle-production \
+    && /src/droppedneedle-production --print-openapi > /src/openapi.json
+
 FROM node:26.14.0-bookworm-slim AS frontend
 WORKDIR /app/frontend
 COPY --from=legacy-genres /src/frontend/package.json /src/frontend/pnpm-lock.yaml /src/frontend/pnpm-workspace.yaml /src/frontend/.npmrc ./
@@ -126,10 +148,10 @@ FROM ${UPSTREAM_IMAGE}
 ARG COMMIT_TAG
 ARG VCS_REF
 ENV COMMIT_TAG=${COMMIT_TAG}
-COPY --from=legacy-genres --chmod=0755 /src/droppedneedle-production /usr/local/bin/droppedneedle
+COPY --from=artist-credits --chmod=0755 /src/droppedneedle-production /usr/local/bin/droppedneedle
 COPY --from=frontend /app/frontend/build /app/static
 COPY --from=frontend /app/NOTICES-web-ui.txt /usr/share/doc/droppedneedle/NOTICES-web-ui.txt
-COPY --from=legacy-genres /src/openapi.json /usr/share/doc/droppedneedle/needle-labels/openapi.json
+COPY --from=artist-credits /src/openapi.json /usr/share/doc/droppedneedle/needle-labels/openapi.json
 COPY --from=frontend /app/frontend/src/lib/api/v3/openapi.d.ts /usr/share/doc/droppedneedle/needle-labels/openapi.d.ts
 COPY *.patch release.json README.md LICENSE-AGPLv3.txt /usr/share/doc/droppedneedle/needle-labels/
 LABEL org.opencontainers.image.source="https://github.com/brahimvandenbrande/umbrel-community-app-store" \

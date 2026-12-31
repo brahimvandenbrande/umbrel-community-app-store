@@ -119,3 +119,14 @@ and compiles the production server. Scripted requests
 cover 503, 429, 500, connection failures, timeouts, successful and permanent
 responses, unchanged source selection, preserved parameters, stale mirrors
 and searches, and valid pagination.
+
+## Artist links on manually grouped albums
+
+This build lets a rescan refresh individual album artists on a manually grouped
+album when its explicit ALBUMARTISTS list and MusicBrainz IDs match every credit
+of its stored, accepted release. Other indexed files must name the same lead
+artist. The album keeps its files, grouping lock, title and full collaboration
+credit. Unconfirmed matches, absent documents, missing IDs and contradictory
+files leave the credits unchanged. The change adds no migrations or provider
+requests and writes no music files. The build reproduces the failure on the old
+code, then checks the repair and retained grouping through a real rescan.

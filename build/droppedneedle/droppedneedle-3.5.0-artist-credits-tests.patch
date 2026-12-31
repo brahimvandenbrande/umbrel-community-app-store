@@ -1,0 +1,46 @@
+diff --git a/server/tests/library/library_scan.rs b/server/tests/library/library_scan.rs
+index 7c4ec0b89..3ae20249d 100644
+--- a/server/tests/library/library_scan.rs
++++ b/server/tests/library/library_scan.rs
+@@ -14707,6 +14707,15 @@ async fn rescan_files_recovers_slashed_id3v23_artists_and_links_them() {
+         "pre-recovery single slashed album credit cannot line up with 3 release artists"
+     );
+ 
++    // A person keeps these files together. Repairing explicit artist credits
++    // must preserve that membership, the chosen title, and the full credit.
++    rig.run(&format!(
++        "UPDATE local_albums SET grouping_source = 'manual', grouping_locked = 1 \
++         WHERE id = '{album_a}'; \
++         UPDATE local_tracks SET membership_source = 'manual', membership_locked = 1 \
++         WHERE local_album_id = '{album_a}';"
++    ));
++
+     // Give only the second album's bogus row user history (favorite + play).
+     rig.listen("listener", &bogus_with_history);
+ 
+@@ -14777,6 +14786,25 @@ async fn rescan_files_recovers_slashed_id3v23_artists_and_links_them() {
+         "RescanFiles must not write files"
+     );
+ 
++    assert_eq!(
++        rig.count(&format!(
++            "SELECT COUNT(*) FROM local_albums WHERE id = '{album_a}' \
++             AND grouping_source = 'manual' AND grouping_locked = 1 \
++             AND title = 'Aladdin' \
++             AND album_artist_name = 'Alan Menken, Howard Ashman & Tim Rice'"
++        )),
++        1,
++        "credit repair keeps manual grouping and the full collaboration text"
++    );
++    assert_eq!(
++        rig.count(&format!(
++            "SELECT COUNT(*) FROM local_tracks WHERE local_album_id = '{album_a}' \
++             AND membership_source = 'manual' AND membership_locked = 1"
++        )),
++        1,
++        "no file is regrouped"
++    );
++
+     // `local_album_artists` for Aladdin now has 3 rows with matching MBIDs.
+     assert_eq!(
+         rig.count(&format!(

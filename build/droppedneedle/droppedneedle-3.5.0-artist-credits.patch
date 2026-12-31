@@ -1,0 +1,137 @@
+diff --git a/contracts/files-and-library.md b/contracts/files-and-library.md
+index 0c88f73fe..4bc08ea46 100644
+--- a/contracts/files-and-library.md
++++ b/contracts/files-and-library.md
+@@ -157,6 +157,7 @@ first.
+   (`scan_end_continue_moved` via unambiguous two-way `find_moved_track` timed
+   by `release_join::judge`), reading already-missing rows without marking
+   tracks gone.
++- **Locked artist credits**: manual grouping preserves membership, title and full artist-credit text. Explicit `ALBUMARTISTS` and aligned IDs matching the stored accepted release may refresh credit rows and their primary artist when every other indexed file names the same lead artist. No missing or conflicting proof, outbound lookup, file write or regrouping is allowed.
+ - **Untagged album artist**: files without an album artist tag use `"Various
+   Artists"` if flagged compilation, else artist stripped of `"feat."`/`"ft."`/
+   `"featuring"` (`untagged_album_artist` in `library/src/scan/naming.rs`);
+diff --git a/docs/library.md b/docs/library.md
+index f347b75d1..ba00eeaf9 100644
+--- a/docs/library.md
++++ b/docs/library.md
+@@ -141,6 +141,8 @@ Opening a review shows the album's cover and current edition, each edition it co
+ 
+ Filter the list by folder, folder policy, identification state or filing date, tick several reviews (or every match of the filter) to keep their tags, use each one's best edition, use one edition they all list ("Use a shared edition" lists the editions every selected review shares, or says there are none), or take them out in one go: you see what will change and what will be left alone before anything is applied. Only the person who made that preview can apply it, within 15 minutes, and if the selected reviews changed in the meantime you're asked to preview again. Applying it starts one background job, and so does retrying many reviews at once: it appears above the list with its progress and can be paused, resumed and stopped. A pause or stop takes effect between albums. A stopped job can't be resumed: start the change again for the reviews still waiting. Each review is checked again when the job reaches it, so one someone changed in the meantime, or (for "use the best edition") an album whose edition someone has since picked by hand, is left alone, and the job says why. Any curator can pause, resume or stop a job. A job that excludes or retries leaves the rest alone if the admin who started it is no longer an admin. Retry identification, on the Scanning tab of Library Management, can be limited to chosen folders or to one sub-folder rule, picked the same way as for a scan. When you approve an edition, DroppedNeedle matches the files to it in the background, as when you choose one on the album page; until that is done the album's files can't be previewed.
+ 
++A grouping lock keeps the album’s files together and preserves its title and full artist credit. A rescan can refresh its individual artist links when the files explicitly list their album artists and MusicBrainz IDs in the order of its accepted release. Other files on the album must name the same lead artist. Missing, contradictory or unconfirmed evidence leaves the locked credits unchanged. This reads stored MusicBrainz data and never writes music files.
++
+ ## Album organization
+ 
+ When DroppedNeedle groups files into albums wrongly, an admin can fix it from **More album actions** on any local or matched album page. **Split album...** takes the tracks you tick and makes them a new album (you can name it). **Merge with another album...** folds the whole album into another one you pick (other copies of the same album are listed at the top without searching). **Move tracks...** puts the tracks you tick on another album. **Reset manual grouping...** hands an album's tracks back to automatic grouping, which undoes a split, merge or move. A new album a reset makes is credited to the artist record a scan of its files would give it. Each one shows a preview first: where every track goes, which albums are left empty, and what happens to each album's edition. Nothing changes until you apply, and if the albums changed in the meantime (a scan ran, someone else edited them) or the preview is more than 15 minutes old, you're asked to preview again. These only change how the library groups your files: no file is moved, renamed or retagged. Later scans keep your grouping. An album left empty folds into the one its tracks went to, so its old links, favorites and playlists still work. Player apps that saved the old album or artist find it too.
+diff --git a/server/library/src/scan/sql.rs b/server/library/src/scan/sql.rs
+index 15ff60047..73ece0e0d 100644
+--- a/server/library/src/scan/sql.rs
++++ b/server/library/src/scan/sql.rs
+@@ -347,6 +347,14 @@ droppedneedle_kernel::sql! {
+          local_albums.original_release_date), \
+          primary_genre = COALESCE(excluded.primary_genre, local_albums.primary_genre), \
+          is_compilation = excluded.is_compilation, updated_at = excluded.updated_at";
++    /// Every other file must name the same lead artist before a locked
++    /// album's accepted, explicitly listed credits can replace its old rows.
++    pub(super) LOCKED_ARTIST_CREDIT_CONFLICT = "SELECT EXISTS(SELECT 1 FROM local_tracks \
++         WHERE local_album_id = ?1 AND availability = 'indexed' AND id != ?2 \
++         AND lower(trim(COALESCE(embedded_album_artist_mbid, ''))) != lower(?3))";
++    pub(super) REFRESH_LOCKED_PRIMARY_ARTIST = "UPDATE local_albums \
++         SET album_artist_id = ?2, updated_at = ?3, row_revision = row_revision + 1 \
++         WHERE id = ?1 AND album_artist_id IS NOT ?2";
+     pub(super) WRITE_ALBUM_CREDIT = "INSERT INTO local_album_artists (local_album_id, position, local_artist_id, role, \
+          credited_name, join_phrase, artist_mbid) VALUES (?1, ?2, ?3, 'main', ?4, ?5, ?6) \
+          ON CONFLICT (local_album_id, position) DO UPDATE SET \
+diff --git a/server/library/src/scan/sqlite_store/commit/album.rs b/server/library/src/scan/sqlite_store/commit/album.rs
+index 53f126279..33f458102 100644
+--- a/server/library/src/scan/sqlite_store/commit/album.rs
++++ b/server/library/src/scan/sqlite_store/commit/album.rs
+@@ -437,6 +437,64 @@ pub(super) fn write_album(
+             tag.compilation,
+             crate::clock::ms(now),
+         ])?;
++    write_album_credits(tx, album_id, album_credits, album_artist_ids, now)
++}
++
++/// A grouping lock keeps files together; a complete explicit artist list can
++/// still repair its credits when the accepted release proves every position.
++pub(super) fn refresh_locked_album_artists(
++    tx: &Connection,
++    album_id: &str,
++    track_id: &str,
++    tag: &AudioTag,
++    credits: &[Credit],
++    artist_ids: &[String],
++    now: f64,
++) -> rusqlite::Result<()> {
++    if !tag.album_artists_listed || credits.is_empty() {
++        return Ok(());
++    }
++    let Some(release_id) = crate::corrections::continuation::accepted_release(tx, album_id)? else {
++        return Ok(());
++    };
++    let Some(release) = crate::identity::reads::stored_release(tx, &release_id, 0.0)? else {
++        return Ok(());
++    };
++    if credits.len() != release.artists.len()
++        || tag.musicbrainz_album_artist_ids.len() != release.artists.len()
++        || credits
++            .iter()
++            .zip(&release.artists)
++            .any(|(local, expected)| fold_text(&local.credited_name) != fold_text(&expected.name))
++        || tag
++            .musicbrainz_album_artist_ids
++            .iter()
++            .zip(&release.artists)
++            .any(|(local, expected)| !local.eq_ignore_ascii_case(&expected.id))
++    {
++        return Ok(());
++    }
++    let first = &tag.musicbrainz_album_artist_ids[0];
++    let contradicted: bool = tx
++        .prepare_cached(crate::scan::sql::LOCKED_ARTIST_CREDIT_CONFLICT.text())?
++        .query_row(params![album_id, track_id, first], |row| row.get(0))?;
++    if contradicted {
++        return Ok(());
++    }
++    if let Some(primary) = artist_ids.first() {
++        tx.prepare_cached(crate::scan::sql::REFRESH_LOCKED_PRIMARY_ARTIST.text())?
++            .execute(params![album_id, primary, crate::clock::ms(now)])?;
++    }
++    write_album_credits(tx, album_id, credits, artist_ids, now)
++}
++
++fn write_album_credits(
++    tx: &Connection,
++    album_id: &str,
++    album_credits: &[Credit],
++    album_artist_ids: &[String],
++    now: f64,
++) -> rusqlite::Result<()> {
+     let rows_before = credit_rows(tx, CreditSide::Album, album_id)?;
+     let mut album_artist_rows = tx.prepare_cached(crate::scan::sql::WRITE_ALBUM_CREDIT.text())?;
+     let mut written = 0i64;
+diff --git a/server/library/src/scan/sqlite_store/commit/track.rs b/server/library/src/scan/sqlite_store/commit/track.rs
+index aa2ff4844..17e07342a 100644
+--- a/server/library/src/scan/sqlite_store/commit/track.rs
++++ b/server/library/src/scan/sqlite_store/commit/track.rs
+@@ -941,6 +941,19 @@ pub(super) fn write_item(
+                 now,
+             },
+         )?;
++    } else if locked
++        && joined.is_none()
++        && let Some((track_id, _)) = &previous
++    {
++        refresh_locked_album_artists(
++            tx,
++            &album_id,
++            track_id,
++            tag,
++            &album_credits,
++            &album_artist_ids,
++            now,
++        )?;
+     }
+ 
+     let track_id = allocate_track_id(tx, item, previous.as_ref(), adopted)?;
