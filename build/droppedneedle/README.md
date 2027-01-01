@@ -7,7 +7,9 @@ at revision 955b9d64a and the extensions from 3.5.0-labels.3.
 Search for a record label and select its name to see its catalogue across artists.
 Label pages keep catalogue credits for each release. Library badges match an album
 across formats by release group or exact release ID.
-Display aliases apply at read time.
+Display aliases apply at read time. Add all to library previews separate counts
+for local albums and missing album requests. It combines formats across catalogue
+pages and uses the existing approval and request limits on confirmation.
 
 OpenSubsonic albums expose `recordLabels: [{"name": "Label"}]` from the exact
 selected release's stored MusicBrainz snapshot. Multiple labels remain separate.
@@ -28,8 +30,8 @@ and checks its health. A parallel Linux job tests label browsing, aliases,
 player metadata, genres, WAV naming, locked artist credits and MusicBrainz
 outage fallback.
 
-The package targets ARM64. The server reports `v3.6.1+needle.labels.3` and
-the corresponding image and Umbrel version use `3.6.1-labels.3`.
+The package targets ARM64. The server reports `v3.6.1+needle.labels.4` and
+the corresponding image and Umbrel version use `3.6.1-labels.4`.
 
 ## Upgrade from 3.5.0
 

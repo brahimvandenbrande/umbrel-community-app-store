@@ -59,10 +59,10 @@ index fa37eca8c4f21197f66d9af2c76127e229d9f711..2341e8cc87205926f74fd45eccd07daa
 +Electronic, House and Deep House stay separate. Original tags and music files
 +are unchanged. Refresh your player's library to replace cached genre names.
 diff --git a/docs/discovery.md b/docs/discovery.md
-index b13d2010a823ff08f063228ce6018e36cd889e5c..3f0bff2b1a9a61f1178527533a79f089c891e032 100644
+index b13d2010a823ff08f063228ce6018e36cd889e5c..e1b5afa9778afc4ef1716be242c1e3c596d3c3ce 100644
 --- a/docs/discovery.md
 +++ b/docs/discovery.md
-@@ -421,3 +421,30 @@ Spotify links need Spotify set up by an admin under Settings > Services > Spotif
+@@ -421,3 +421,32 @@ Spotify links need Spotify set up by an admin under Settings > Services > Spotif
  Each new link pasted costs one call to its service and one MusicBrainz search, or two when the ISRC finds nothing. A Spotify short link adds the short-link lookup and at most one redirect hop before the Spotify Web API track read, cached for a day like other links. Spotify also hands out a token, which is reused until it expires, about an hour. A YouTube link is read through YouTube's embed information, which spends none of the daily YouTube quota. Both answers are kept for a day, so pasting the same link again asks nothing.
  
  On an iPhone, a shortcut puts DroppedNeedle in the share sheet. In the Shortcuts app, make a shortcut, turn on Show in Share Sheet and let it receive URLs and text. Add three actions: URL Encode with the Shortcut Input, a Text action holding your server's address, then `/search?q=`, then the encoded text, and Open URLs with that text.
@@ -78,14 +78,16 @@ index b13d2010a823ff08f063228ce6018e36cd889e5c..3f0bff2b1a9a61f1178527533a79f089
 +separate. Two labels with the same name stay distinct by MusicBrainz ID.
 +Metadata coverage depends on the selected MusicBrainz source.
 +
-+**Add all available to library** loads the remaining catalogue pages and
-+previews how many matching local albums can be added. Confirm to add those
-+already held on the server, in batches of 100. Already-added albums and pending
-+approvals are skipped. Restricted users still need administrator approval.
-+Missing audio stays outside the library; this action does not request or
-+download recordings. Library status matches the exact edition, so a copy on
-+another label does not count. Removing an added album uses the normal library
-+Remove action and does not delete its files.
++**Add all to library** reads every page and counts each MusicBrainz release
++group once across formats. The confirmation shows how many albums can be
++added from the server and how many need a request. It skips albums already
++in your library, pending approvals and active album requests. Releases
++without a group ID need a local match to be added.
++
++Confirming adds local albums in batches of 100 and submits missing albums
++in batches of up to 500. Normal request limits and approvals apply. Approved
++requests can start downloads automatically. Results show additions, requests
++and skips separately.
 +
 +Catalogue pages share the provider cache for seven days; label searches for
 +one hour. Concurrent identical requests share one fetch. A cold search needs
@@ -688,10 +690,10 @@ index 5f25ecc9cf5d4ba6e60e51defd68d6aa5195b140..2e22b06e4e3c03e5aa5675ca69a07c31
  	library_scan_filesystem_watcher: settingsPath('scanning'),
 diff --git a/frontend/src/lib/features/labels/components/LabelPage.svelte b/frontend/src/lib/features/labels/components/LabelPage.svelte
 new file mode 100644
-index 0000000000000000000000000000000000000000..d8999e7c4e1129eaa57e2581681d0ba738ab4e78
+index 0000000000000000000000000000000000000000..e4ede3d68f9aa742f8cd68fd127ad8ef845f120c
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/components/LabelPage.svelte
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,225 @@
 +<script lang="ts">
 +	import { onDestroy } from 'svelte';
 +	import { useQueryClient } from '@tanstack/svelte-query';
@@ -700,7 +702,8 @@ index 0000000000000000000000000000000000000000..d8999e7c4e1129eaa57e2581681d0ba7
 +	import {
 +		getLabelQuery,
 +		getLabelReleasesQuery,
-+		getLabelPreviewQuery
++		getLabelPreviewQuery,
++		type LabelSelection
 +	} from '../queries/LabelQueries.svelte';
 +	import { createAddLabelAlbumsMutation } from '../queries/LabelMutations.svelte';
 +	import { authStore } from '$lib/stores/authStore.svelte';
@@ -730,7 +733,7 @@ index 0000000000000000000000000000000000000000..d8999e7c4e1129eaa57e2581681d0ba7
 +		}
 +	);
 +	let preparation = 0;
-+	let selection = $state<{ albumIds: string[]; userId: string; labelId: string } | null>(null);
++	let selection = $state<(LabelSelection & { userId: string; labelId: string }) | null>(null);
 +	let confirmOpen = $state(false);
 +	const validSelection = $derived(
 +		selection?.userId === authStore.user?.id && selection?.labelId === id
@@ -758,15 +761,16 @@ index 0000000000000000000000000000000000000000..d8999e7c4e1129eaa57e2581681d0ba7
 +			const result = await preview.refetch();
 +			if (result.error) throw result.error;
 +			if (run !== preparation || id !== labelId || authStore.user?.id !== userId) return;
-+			const albumIds = result.data ?? [];
-+			if (!albumIds.length) {
++			if (!result.data) return;
++			const { albumIds, requests } = result.data;
++			if (!albumIds.length && !requests.length) {
 +				toastStore.show({
-+					message: 'No additional albums from this label are available on the server.',
++					message: 'No more albums to add or request from this label.',
 +					type: 'info'
 +				});
 +				return;
 +			}
-+			selection = { albumIds, userId, labelId };
++			selection = { albumIds, requests, userId, labelId };
 +			confirmOpen = true;
 +		} catch (error) {
 +			if (run === preparation)
@@ -775,6 +779,19 @@ index 0000000000000000000000000000000000000000..d8999e7c4e1129eaa57e2581681d0ba7
 +			if (run === preparation) preparing = false;
 +		}
 +	}
++
++	const previewMessage = $derived.by(() => {
++		if (!selection) return '';
++		const count = selection.albumIds.length;
++		const missing = selection.requests.length;
++		const lines = [];
++		if (count) lines.push(`Add ${count} ${count === 1 ? 'album' : 'albums'} from this server.`);
++		if (missing)
++			lines.push(
++				`Request ${missing} missing ${missing === 1 ? 'album' : 'albums'}. Approved requests may start downloads automatically. Request limits apply.`
++			);
++		return lines.join(' ');
++	});
 +
 +	async function confirmAdd() {
 +		if (!selection || !validSelection) return;
@@ -794,7 +811,7 @@ index 0000000000000000000000000000000000000000..d8999e7c4e1129eaa57e2581681d0ba7
 +			fitTitle
 +			count={total == null ? null : `${total} releases`}
 +			subtitle={[recordLabel.country, recordLabel.disambiguation].filter(Boolean).join(' · ')}
-+			lede="Library status includes every format. Add albums already available on this server."
++			lede="Add albums from this server and request missing ones. Each album counts once across formats."
 +			backHref={withBasePath('/search')}
 +			backLabel="Back to search"
 +		>
@@ -809,7 +826,7 @@ index 0000000000000000000000000000000000000000..d8999e7c4e1129eaa57e2581681d0ba7
 +					loading={preparing || add.isPending}
 +					onclick={prepareAdd}
 +				>
-+					Add all available to library
++					Add all to library
 +				</Button>
 +			{/snippet}
 +		</ListPageHeader>
@@ -887,9 +904,9 @@ index 0000000000000000000000000000000000000000..d8999e7c4e1129eaa57e2581681d0ba7
 +
 +<ConfirmDialog
 +	open={confirmOpen && validSelection}
-+	title="Add this label's available albums?"
-+	message={`${selection?.albumIds.length ?? 0} albums can be added from the server. Already-added albums and pending approvals are skipped. Missing audio stays outside your library.`}
-+	confirmLabel="Add to library"
++	title="Add this label’s albums?"
++	message={previewMessage}
++	confirmLabel={selection?.requests.length ? 'Confirm requests' : 'Add to library'}
 +	pending={add.isPending}
 +	canConfirm={validSelection}
 +	onconfirm={confirmAdd}
@@ -904,10 +921,10 @@ index 0000000000000000000000000000000000000000..d8999e7c4e1129eaa57e2581681d0ba7
 +/>
 diff --git a/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts b/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..336bc3d94e6f44ff6f6c54b20484cfe1656d1bf3
+index 0000000000000000000000000000000000000000..10d392857dcc199e4910eac3a6b3cfc23952ad27
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,220 @@
 +import { page } from 'vitest/browser';
 +import '../../../../app.css';
 +import { beforeEach, expect, it, vi } from 'vitest';
@@ -925,7 +942,7 @@ index 0000000000000000000000000000000000000000..336bc3d94e6f44ff6f6c54b20484cfe1
 +function release(name: string, local: string | null, place: Release['place']): Release {
 +	return {
 +		release_mbid: name,
-+		release_group_mbid: 'group-one',
++		release_group_mbid: local ?? name,
 +		title: name,
 +		artist_name: 'Example Artist',
 +		date: '2020',
@@ -971,7 +988,7 @@ index 0000000000000000000000000000000000000000..336bc3d94e6f44ff6f6c54b20484cfe1
 +	try {
 +		await renderWithQuery(LabelPage, { id });
 +		const count = page.getByText('232 releases');
-+		const button = page.getByRole('button', { name: 'Add all available to library' });
++		const button = page.getByRole('button', { name: 'Add all to library' });
 +		await expect.element(count).toBeVisible();
 +		await expect.element(button).toBeEnabled();
 +		for (const width of [1600, 1440, 1232, 1024, 768, 390, 320]) {
@@ -989,7 +1006,7 @@ index 0000000000000000000000000000000000000000..336bc3d94e6f44ff6f6c54b20484cfe1
 +	}
 +});
 +
-+it('loads every catalogue page before confirmation and adds only unique unowned local albums', async () => {
++it('loads every catalogue page before confirmation and adds each missing album once, including remote releases', async () => {
 +	const api = fakeApi({
 +		'GET /api/v3/labels/{label_mbid}': label,
 +		'GET /api/v3/labels/{label_mbid}/releases': ({ query }) =>
@@ -999,7 +1016,7 @@ index 0000000000000000000000000000000000000000..336bc3d94e6f44ff6f6c54b20484cfe1
 +							release('Second EP', 'local-b', 'on_server'),
 +							release('Other pressing', 'local-a', 'on_server')
 +						],
-+						total: 6,
++						total: 10,
 +						next_cursor: null
 +					}
 +				: {
@@ -1007,25 +1024,52 @@ index 0000000000000000000000000000000000000000..336bc3d94e6f44ff6f6c54b20484cfe1
 +							release('First EP', 'local-a', 'on_server'),
 +							release('Owned EP', 'local-owned', 'yours'),
 +							release('Owned EP on vinyl', 'local-owned', 'yours'),
-+							release('Missing EP', null, 'not_held')
++							release('Missing EP', null, 'not_held'),
++							{ ...release('Vinyl', null, 'not_held'), release_group_mbid: 'Missing EP' },
++							{
++								...release('Previously added', null, 'not_held'),
++								release_group_mbid: 'local-owned'
++							},
++							release('Waiting', 'waiting', 'waiting'),
++							{ ...release('No group', null, 'not_held'), release_group_mbid: null }
 +						],
-+						total: 6,
++						total: 10,
 +						next_cursor: 'next'
 +					},
-+		'POST /api/v3/me/library/albums/held': { added: 2, waiting: 0 }
++		'POST /api/v3/me/library/albums/held': { added: 2, waiting: 0 },
++		'GET /api/v3/requests/active': { items: [], count: 0 },
++		'POST /api/v3/requests/batches': {
++			success: true,
++			added: 0,
++			requested: 1,
++			skipped: 0,
++			overflow: 0,
++			message: 'ok',
++			status: 'pending'
++		}
 +	});
 +	await renderWithQuery(LabelPage, { id });
 +	await expect.element(page.getByRole('heading', { name: label.name, exact: true })).toBeVisible();
 +	await expect.element(page.getByText('In library', { exact: true }).nth(1)).toBeVisible();
-+	await expect.element(page.getByText('No library match', { exact: true })).toBeVisible();
++	await expect.element(page.getByText('No library match', { exact: true }).first()).toBeVisible();
 +	await expect.element(page.getByText('Not on server')).not.toBeInTheDocument();
-+	await page.getByRole('button', { name: 'Add all available to library' }).click();
-+	await expect.element(page.getByText(/2 albums can be added from the server/)).toBeVisible();
++	await page.getByRole('button', { name: 'Add all to library' }).click();
++	await expect.element(page.getByText(/Add 2 albums from this server/)).toBeVisible();
 +	await expect
 +		.element(page.getByRole('link', { name: 'Second EP', exact: true }))
 +		.not.toBeInTheDocument();
 +	expect(api.calls('POST /api/v3/me/library/albums/held')).toHaveLength(0);
-+	await page.getByRole('button', { name: 'Add to library', exact: true }).click();
++	await expect.element(page.getByText(/Request 1 missing album/)).toBeVisible();
++	expect(api.calls('POST /api/v3/requests/batches')).toHaveLength(0);
++	await page.getByRole('button', { name: 'Confirm requests', exact: true }).click();
++	await expect.poll(() => api.calls('POST /api/v3/requests/batches').length).toBe(1);
++	expect(api.calls('POST /api/v3/requests/batches')[0].body).toMatchObject({
++		items: [
++			{ musicbrainz_id: 'Missing EP', album_title: 'Missing EP', artist_name: 'Example Artist' }
++		],
++		monitor_artist: false,
++		auto_download_artist: false
++	});
 +	await expect.poll(() => api.calls('POST /api/v3/me/library/albums/held').length).toBe(1);
 +	expect(api.calls('POST /api/v3/me/library/albums/held')[0].body).toEqual({
 +		album_ids: ['local-a', 'local-b']
@@ -1046,7 +1090,7 @@ index 0000000000000000000000000000000000000000..336bc3d94e6f44ff6f6c54b20484cfe1
 +	});
 +	await renderWithQuery(LabelPage, { id });
 +	await expect.element(page.getByRole('link', { name: 'First EP', exact: true })).toBeVisible();
-+	await page.getByRole('button', { name: 'Add all available to library' }).click();
++	await page.getByRole('button', { name: 'Add all to library' }).click();
 +	await expect.poll(() => api.calls('GET /api/v3/labels/{label_mbid}/releases').length).toBe(3);
 +	await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
 +	expect(api.calls('POST /api/v3/me/library/albums/held')).toHaveLength(0);
@@ -1070,15 +1114,36 @@ index 0000000000000000000000000000000000000000..336bc3d94e6f44ff6f6c54b20484cfe1
 +	});
 +	await renderWithQuery(LabelPage, { id });
 +	await expect.element(page.getByRole('link', { name: 'First EP', exact: true })).toBeVisible();
-+	await page.getByRole('button', { name: 'Add all available to library' }).click();
++	await page.getByRole('button', { name: 'Add all to library' }).click();
 +	await expect.poll(() => api.calls('GET /api/v3/labels/{label_mbid}/releases').length).toBe(3);
 +	signInAs('user', { id: 'another-account' });
 +	complete({ items: [release('Second EP', 'local-b', 'on_server')], total: 2, next_cursor: null });
-+	await expect
-+		.element(page.getByRole('button', { name: 'Add all available to library' }))
-+		.not.toBeDisabled();
++	await expect.element(page.getByRole('button', { name: 'Add all to library' })).not.toBeDisabled();
 +	await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
 +	expect(api.calls('POST /api/v3/me/library/albums/held')).toHaveLength(0);
++});
++
++it('previews remote-only albums once and sends nothing when cancelled', async () => {
++	const api = fakeApi({
++		'GET /api/v3/labels/{label_mbid}': label,
++		'GET /api/v3/labels/{label_mbid}/releases': {
++			items: [
++				release('Digital', null, 'not_held'),
++				{ ...release('Vinyl', null, 'not_held'), release_group_mbid: 'Digital' },
++				release('Another EP', null, 'not_held')
++			],
++			total: 3,
++			next_cursor: null
++		},
++		'GET /api/v3/requests/active': { items: [], count: 0 }
++	});
++	await renderWithQuery(LabelPage, { id });
++	await expect.element(page.getByRole('link', { name: 'Digital', exact: true })).toBeVisible();
++	await page.getByRole('button', { name: 'Add all to library' }).click();
++	await expect.element(page.getByText(/Request 2 missing albums/)).toBeVisible();
++	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
++	expect(api.calls('POST /api/v3/me/library/albums/held')).toHaveLength(0);
++	expect(api.calls('POST /api/v3/requests/batches')).toHaveLength(0);
 +});
 diff --git a/frontend/src/lib/features/labels/components/LabelSearchResults.svelte b/frontend/src/lib/features/labels/components/LabelSearchResults.svelte
 new file mode 100644
@@ -1147,56 +1212,107 @@ index 0000000000000000000000000000000000000000..67071b93d4adeac9b9beddbae4c8cce8
 +</section>
 diff --git a/frontend/src/lib/features/labels/queries/LabelMutations.svelte.ts b/frontend/src/lib/features/labels/queries/LabelMutations.svelte.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c4c702a37cb10f3b9d37edde838a922e63ce2cbd
+index 0000000000000000000000000000000000000000..2b7f916e5c71703ce87a883d54793b145bf178d4
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/queries/LabelMutations.svelte.ts
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,86 @@
 +import { api } from '$lib/api/client';
 +import { v3 } from '$lib/api/v3/endpoint';
 +import { authStore } from '$lib/stores/authStore.svelte';
 +import { toastStore } from '$lib/stores/toast';
-+import { applyEffects, createAppMutation, libraryPlacesChanged } from '$lib/queries/effects';
++import {
++	BATCH_MAX_ITEMS,
++	type BatchAlbumItem
++} from '$lib/features/downloads/queries/DownloadMutations.svelte';
 +
-+/** Add matched local albums only. This never requests missing music. */
++import {
++	anyDownloadChanged,
++	anyRequestChanged,
++	applyEffects,
++	createAppMutation,
++	libraryPlacesChanged
++} from '$lib/queries/effects';
++
++function checkAccount(userId: string) {
++	if (authStore.user?.id !== userId) throw new Error('Account changed. Remaining batches stopped.');
++}
++
++function refresh(userId: string) {
++	return [libraryPlacesChanged(userId), anyDownloadChanged(), anyRequestChanged()];
++}
 +export const createAddLabelAlbumsMutation = () =>
 +	createAppMutation(() => ({
-+		mutationFn: async (vars: { albumIds: string[]; userId: string; labelId: string }) => {
++		mutationFn: async (vars: {
++			albumIds: string[];
++			requests: BatchAlbumItem[];
++			userId: string;
++			labelId: string;
++		}) => {
 +			let added = 0;
 +			let waiting = 0;
 +			for (let offset = 0; offset < vars.albumIds.length; offset += 100) {
-+				if (authStore.user?.id !== vars.userId)
-+					throw new Error('Account changed; the remaining albums were not added.');
++				checkAccount(vars.userId);
 +				const result = await api.v3.POST(v3('/api/v3/me/library/albums/held'), {
 +					album_ids: vars.albumIds.slice(offset, offset + 100)
 +				});
 +				added += result.added;
 +				waiting += result.waiting;
 +			}
-+			return { added, waiting };
++			let requested = 0;
++			let skipped = 0;
++			let overflow = 0;
++			for (let offset = 0; offset < vars.requests.length; offset += BATCH_MAX_ITEMS) {
++				checkAccount(vars.userId);
++				const result = await api.v3.POST(v3('/api/v3/requests/batches'), {
++					items: vars.requests.slice(offset, offset + BATCH_MAX_ITEMS),
++					monitor_artist: false,
++					auto_download_artist: false
++				});
++				checkAccount(vars.userId);
++				if (result.status === 'failed') throw new Error(result.message || 'Album request failed.');
++				added += result.added;
++				requested += result.requested;
++				skipped += result.skipped;
++				overflow += result.overflow;
++			}
++			return { added, waiting, requested, skipped, overflow };
 +		},
-+		onSuccess: (result) =>
++		onSuccess: (result, vars) => {
++			if (authStore.user?.id !== vars.userId) return;
 +			toastStore.show({
-+				message: `${result.added} albums added; ${result.waiting} waiting for approval.`,
-+				type: 'success'
-+			}),
++				message: [
++					`${result.added} added`,
++					`${result.requested} requested`,
++					result.waiting && `${result.waiting} waiting for approval`,
++					result.skipped && `${result.skipped} skipped`,
++					result.overflow && `${result.overflow} over the limit`
++				]
++					.filter(Boolean)
++					.join(', '),
++				type: 'info'
++			});
++		},
 +		onError: async (error, vars) => {
++			if (authStore.user?.id !== vars.userId) return;
 +			toastStore.fromError(
 +				error,
 +				'Could not finish adding albums. Completed batches remain added; you can safely retry.'
 +			);
-+			await applyEffects(libraryPlacesChanged(vars.userId));
++			await applyEffects(...refresh(vars.userId));
 +		},
-+		effects: (_data, vars) => [libraryPlacesChanged(vars.userId)]
++		effects: (_data, vars) => refresh(vars.userId)
 +	}));
 diff --git a/frontend/src/lib/features/labels/queries/LabelQueries.svelte.ts b/frontend/src/lib/features/labels/queries/LabelQueries.svelte.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..855e9af0f323ddbc23b16ba315a13420b3f8f111
+index 0000000000000000000000000000000000000000..422813394656f8f76737ba948b983550853cf584
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/queries/LabelQueries.svelte.ts
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,149 @@
 +import { createInfiniteQuery, createQuery } from '@tanstack/svelte-query';
 +import type { Getter } from 'runed';
-+import { SvelteSet } from 'svelte/reactivity';
++import { SvelteSet, SvelteMap } from 'svelte/reactivity';
++import type { components } from '$lib/api/v3/openapi';
++import { libraryStore } from '$lib/stores/library';
 +import { api } from '$lib/api/client';
 +import { v3 } from '$lib/api/v3/endpoint';
 +import { authStore } from '$lib/stores/authStore.svelte';
@@ -1261,6 +1377,32 @@ index 0000000000000000000000000000000000000000..855e9af0f323ddbc23b16ba315a13420
 +		};
 +	});
 +
++export type LabelSelection = ReturnType<typeof labelSelection>;
++type Release = components['schemas']['LabelRelease'];
++
++function labelSelection(editions: Iterable<Release>) {
++	const held = new SvelteSet<string>();
++	const requests: components['schemas']['BatchItem'][] = [];
++	for (const release of editions) {
++		const group = release.release_group_mbid;
++		if (release.place === 'on_server' && release.local_album_id) {
++			held.add(release.local_album_id);
++		} else if (
++			release.place === 'not_held' &&
++			group &&
++			!libraryStore.isRequested(group) &&
++			!libraryStore.isInLibrary(group)
++		) {
++			requests.push({
++				musicbrainz_id: group,
++				artist_name: release.artist_name,
++				album_title: release.title
++			});
++		}
++	}
++	return { albumIds: [...held], requests };
++}
++
 +/** Stream a bulk preview without appending an entire label catalogue to the DOM. */
 +export const getLabelPreviewQuery = (
 +	getId: Getter<string>,
@@ -1277,7 +1419,8 @@ index 0000000000000000000000000000000000000000..855e9af0f323ddbc23b16ba315a13420
 +			gcTime: 0,
 +			meta: PROVIDER,
 +			queryFn: async ({ signal }) => {
-+				const albums = new SvelteSet<string>();
++				const albums = new SvelteMap<string, Release>();
++				const priority = { yours: 0, waiting: 1, on_server: 2, not_held: 3 };
 +				const visited = new SvelteSet<string>();
 +				let cursor: string | null = null;
 +				let seen = 0;
@@ -1286,8 +1429,11 @@ index 0000000000000000000000000000000000000000..855e9af0f323ddbc23b16ba315a13420
 +					if (!userId || authStore.user?.id !== userId) throw new Error('Account changed.');
 +					const page = await readLabelPage(id, cursor, signal);
 +					for (const release of page.items) {
-+						if (release.place === 'on_server' && release.local_album_id)
-+							albums.add(release.local_album_id);
++						const key = release.release_group_mbid?.toLowerCase() || release.local_album_id;
++						if (!key) continue;
++						const previous = albums.get(key);
++						if (!previous || priority[release.place] < priority[previous.place])
++							albums.set(key, release);
 +					}
 +					seen += page.items.length;
 +					onProgress(seen, page.total ?? null);
@@ -1295,7 +1441,19 @@ index 0000000000000000000000000000000000000000..855e9af0f323ddbc23b16ba315a13420
 +					if (cursor && visited.has(cursor)) throw new Error('The catalogue repeated a page.');
 +					if (cursor) visited.add(cursor);
 +				} while (cursor);
-+				return [...albums];
++				const selection = labelSelection(albums.values());
++				if (selection.requests.length) {
++					const active = await api.v3.GET(v3('/api/v3/requests/active'), { signal });
++					const pending = new SvelteSet(
++						active.items
++							.filter((item) => item.request_kind === 'album')
++							.map((item) => item.musicbrainz_id.toLowerCase())
++					);
++					selection.requests = selection.requests.filter(
++						(item) => !pending.has(item.musicbrainz_id.toLowerCase())
++					);
++				}
++				return selection;
 +			}
 +		};
 +	});
