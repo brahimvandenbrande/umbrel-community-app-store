@@ -25,10 +25,10 @@ upstream version comparison tests, and builds the server. The ARM64 image
 must pass its startup health check before publication. This package targets
 ARM64 Umbrel devices only; AMD64 images are not built.
 
-`COMMIT_TAG` uses `v3.5.0+needle.labels.2`: build metadata identifies our patch
+`COMMIT_TAG` uses `v3.5.0+needle.labels.3`: build metadata identifies our patch
 without marking 3.5.0 as a prerelease. Upstream's version checker ignores build
 metadata, so it still reports a future upstream release correctly. Docker tags
-cannot contain `+`; the registry tag and Umbrel package use `3.5.0-labels.2`.
+cannot contain `+`; the registry tag and Umbrel package use `3.5.0-labels.3`.
 
 ## Upgrade from 3.4.0
 

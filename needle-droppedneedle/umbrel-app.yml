@@ -28,7 +28,7 @@ environment:
     note: Completed slskd downloads as seen inside DroppedNeedle. Must match slskd's completed folder.
 category: media
 name: DroppedNeedle
-version: "3.5.0-labels.2"
+version: "3.5.0-labels.3"
 tagline: Request, discover, and play your music
 description: >-
   Connect a running slskd in Settings > Sources using its internal URL
@@ -47,6 +47,10 @@ description: >-
   and file completed downloads, discover albums, and play your library.
   slskd is a separate optional app so an existing installation can be reused.
 releaseNotes: >-
+  Fix artist links on manually grouped albums: validated explicit artist lists
+  refresh artist pages while keeping album membership, titles and full
+  collaboration credits. No additional database migrations from 3.5.0.
+
   Upgrade to DroppedNeedle 3.5.0 with per-user libraries, shared listening Jams,
   a customizable Home board, compound smart playlists and redesigned Settings.
   Retains shared record-label aliases, canonical genre browsing, WAV naming
