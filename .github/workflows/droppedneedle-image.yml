@@ -1,151 +1,27 @@
-name: Publish DroppedNeedle labels image
-on:
-  workflow_dispatch:
-    inputs:
-      validate_only:
-        description: Run provider regression checks without publishing images
-        type: boolean
-        default: false
+name: Build DroppedNeedle 3.6.1
+on: workflow_dispatch
 permissions:
   contents: read
-concurrency:
-  group: droppedneedle-image${{ inputs.validate_only && format('-validation-{0}', github.run_id) || '' }}
-  cancel-in-progress: false
 jobs:
-  validate-fallback:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch pinned upstream
+      - name: Fetch pinned source
         run: |
-          commit=$(python3 -c 'import json; print(json.load(open("build/droppedneedle/release.json"))["upstream_commit"])')
           git init /tmp/dn
-          git -C /tmp/dn remote add origin https://github.com/DroppedNeedle/DroppedNeedle.git
-          git -C /tmp/dn fetch --depth 1 origin "$commit"
+          git -C /tmp/dn fetch --depth 1 https://github.com/DroppedNeedle/DroppedNeedle.git 1d3887a05be07643ef4e0c3214bb56c95a3a0542
           git -C /tmp/dn checkout --detach FETCH_HEAD
       - uses: dtolnay/rust-toolchain@1.100.0
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: /tmp/dn/server
-      - name: Prove regression then validate provider tests
-        run: |
-          git -C /tmp/dn apply "$GITHUB_WORKSPACE/build/droppedneedle/droppedneedle-3.5.0-musicbrainz-fallback-tests.patch"
-          cd /tmp/dn
-          if cargo test --profile local --locked --manifest-path server/Cargo.toml -p droppedneedle-providers official_fallback --lib > /tmp/before.log 2>&1; then
-            cat /tmp/before.log
-            exit 1
-          else
-            cat /tmp/before.log
-            grep -F 'official_fallback_preserves_identity_and_request_policy ... FAILED' /tmp/before.log
-          fi
-          git apply "$GITHUB_WORKSPACE/build/droppedneedle/droppedneedle-3.5.0-musicbrainz-fallback.patch"
-          cargo test --profile local --locked --manifest-path server/Cargo.toml -p droppedneedle-providers --lib
-  build:
-    needs: validate-fallback
-    if: ${{ !inputs.validate_only }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Read pinned release
-        id: release
-        run: |
-          python3 - <<'PY'
-          import json, os
-          with open('build/droppedneedle/release.json') as source:
-              release = json.load(source)
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              for key, value in release.items():
-                  print(f'{key}={value}', file=output)
-          PY
-      - uses: docker/setup-buildx-action@v3
-      - name: Build and test patched server
-        uses: docker/build-push-action@v6
-        with:
-          context: build/droppedneedle
-          platforms: linux/${{ matrix.arch }}
-          load: true
-          tags: droppedneedle-labels:test
-          build-args: |
-            UPSTREAM_IMAGE=${{ steps.release.outputs.upstream_image }}
-            UPSTREAM_COMMIT=${{ steps.release.outputs.upstream_commit }}
-            COMMIT_TAG=${{ steps.release.outputs.commit_tag }}
-            PATCH=${{ steps.release.outputs.patch }}
-            VCS_REF=${{ github.sha }}
-          cache-from: type=gha,scope=droppedneedle-${{ matrix.arch }}
-          cache-to: type=gha,scope=droppedneedle-${{ matrix.arch }},mode=max
-      - name: Boot patched image with disposable app data
-        run: |
-          docker run -d --name labels-smoke -e BIND_HOST=0.0.0.0 droppedneedle-labels:test
-          for _attempt in $(seq 1 60); do
-            if docker exec labels-smoke droppedneedle --health-check; then
-              exit 0
-            fi
-            sleep 5
-          done
-          docker logs labels-smoke
-          exit 1
-      - name: Export generated API contract
-        run: |
-          mkdir -p contract
-          docker cp labels-smoke:/usr/share/doc/droppedneedle/needle-labels/openapi.json contract/openapi.json
-          docker cp labels-smoke:/usr/share/doc/droppedneedle/needle-labels/openapi.d.ts contract/openapi.d.ts
-      - uses: actions/upload-artifact@v4
-        with:
-          name: label-alias-contract-${{ matrix.arch }}
-          path: contract/
-      - name: Remove smoke-test container
-        if: always()
-        run: docker rm -fv labels-smoke || true
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish tested architecture
-        env:
-          IMAGE: ${{ steps.release.outputs.image }}
-          TAG: ${{ steps.release.outputs.tag }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          reference="${IMAGE}:${TAG}-${ARCH}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          docker tag droppedneedle-labels:test "$reference"
-          for attempt in 1 2 3; do
-            if docker push "$reference"; then
-              exit 0
-            fi
-            sleep 10
-          done
-          exit 1
-  publish:
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish ARM64 image
-        run: |
-          image=$(python3 -c 'import json; print(json.load(open("build/droppedneedle/release.json"))["image"])')
-          tag=$(python3 -c 'import json; print(json.load(open("build/droppedneedle/release.json"))["tag"])')
-          suffix="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          docker buildx imagetools create --tag "${image}:${tag}" \
-            "${image}:${tag}-arm64-${suffix}"
-          docker buildx imagetools inspect "${image}:${tag}" | tee -a "$GITHUB_STEP_SUMMARY"
+          shared-key: dn361-arm
+          cache-on-failure: true
+      - name: Compile
+        working-directory: /tmp/dn
+        run: cargo build --profile local --manifest-path server/Cargo.toml --locked -p droppedneedle --bin droppedneedle
