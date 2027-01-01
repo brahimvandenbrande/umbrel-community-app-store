@@ -27,8 +27,8 @@ and checks its health. A parallel Linux job tests label browsing, aliases,
 player metadata, genres, WAV naming, locked artist credits and MusicBrainz
 outage fallback.
 
-The package targets ARM64. The server reports `v3.6.1+needle.labels.2` and
-the corresponding image and Umbrel version use `3.6.1-labels.2`.
+The package targets ARM64. The server reports `v3.6.1+needle.labels.3` and
+the corresponding image and Umbrel version use `3.6.1-labels.3`.
 
 ## Upgrade from 3.5.0
 

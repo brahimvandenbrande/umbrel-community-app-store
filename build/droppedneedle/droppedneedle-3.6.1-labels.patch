@@ -688,7 +688,7 @@ index 5f25ecc9cf5d4ba6e60e51defd68d6aa5195b140..2e22b06e4e3c03e5aa5675ca69a07c31
  	library_scan_filesystem_watcher: settingsPath('scanning'),
 diff --git a/frontend/src/lib/features/labels/components/LabelPage.svelte b/frontend/src/lib/features/labels/components/LabelPage.svelte
 new file mode 100644
-index 0000000000000000000000000000000000000000..b64eea914b596d309e60959099f4ae3af4740fc9
+index 0000000000000000000000000000000000000000..7e9ef36cb6e33c74b95ba59c7ce98be126cfd10b
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/components/LabelPage.svelte
 @@ -0,0 +1,210 @@
@@ -794,11 +794,11 @@ index 0000000000000000000000000000000000000000..b64eea914b596d309e60959099f4ae3a
 +			fitTitle
 +			count={total == null ? null : `${total} release editions`}
 +			subtitle={[recordLabel.country, recordLabel.disambiguation].filter(Boolean).join(' · ')}
-+			lede="Browse releases across artists. Add matching editions already available on this server to your library."
++			lede="Add editions already on this server to your library. “Not on server” means no local album matched that exact edition."
 +			backHref={withBasePath('/search')}
 +			backLabel="Back to search"
 +		>
-+			{#snippet actions()}
++			{#snippet countAction()}
 +				<Button
 +					variant="primary"
 +					disabled={!catalogue.data ||
@@ -904,11 +904,12 @@ index 0000000000000000000000000000000000000000..b64eea914b596d309e60959099f4ae3a
 +/>
 diff --git a/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts b/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0fbafcce453ea55b4d8e47b0bf248afff3efc2ed
+index 0000000000000000000000000000000000000000..b7e95c123fc97f8c9e9a6a952ec87917e2309211
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,168 @@
 +import { page } from 'vitest/browser';
++import '../../../../app.css';
 +import { beforeEach, expect, it, vi } from 'vitest';
 +import { apiError, fakeApi, type RouteData } from '$lib/test/api';
 +import { renderWithQuery } from '$lib/test/render';
@@ -955,6 +956,37 @@ index 0000000000000000000000000000000000000000..0fbafcce453ea55b4d8e47b0bf248aff
 +	await expect.element(links.nth(0)).toHaveAttribute('href', `/labels/${id}`);
 +	await expect.element(links.nth(1)).toHaveAttribute('href', `/labels/${other}`);
 +	await expect.element(page.getByText('GB · UK imprint')).toBeVisible();
++});
++
++it('keeps the focused add button below the edition count on wide and narrow screens', async () => {
++	const initial = [window.innerWidth, window.innerHeight] as const;
++	fakeApi({
++		'GET /api/v3/labels/{label_mbid}': { ...label, name: 'Central Processing Unit' },
++		'GET /api/v3/labels/{label_mbid}/releases': {
++			items: [release('First pressing', 'local-a', 'on_server')],
++			total: 232,
++			next_cursor: null
++		}
++	});
++	try {
++		await renderWithQuery(LabelPage, { id });
++		const count = page.getByText('232 release editions');
++		const button = page.getByRole('button', { name: 'Add all available to library' });
++		await expect.element(count).toBeVisible();
++		await expect.element(button).toBeEnabled();
++		for (const width of [1600, 1440, 1232, 1024, 768, 390, 320]) {
++			await page.viewport(width, 860);
++			(button.element() as HTMLButtonElement).focus();
++			const rect = button.element().getBoundingClientRect();
++			const meta = count.element().getBoundingClientRect();
++			expect(rect.top - meta.bottom, String(width)).toBeGreaterThanOrEqual(10);
++			expect(rect.left, String(width)).toBeGreaterThanOrEqual(6);
++			expect(rect.right, String(width)).toBeLessThanOrEqual(width - 6);
++			expect(button.element().scrollWidth).toBeLessThanOrEqual(button.element().clientWidth + 1);
++		}
++	} finally {
++		await page.viewport(...initial);
++	}
 +});
 +
 +it('loads every catalogue page before confirmation and adds only unique unowned local albums', async () => {
@@ -1571,6 +1603,72 @@ index c051eddf0ffd1227febc4c570acfd912bd9c28b6..40a8570d409159b036797c961d67f332
  	{ everyScope: [LibraryQueryKeyFactory.feature] },
  	{ everyScope: [LOCAL_KEYS.feature] },
  	{ everyScope: [GenreQueryKeyFactory.feature] },
+diff --git a/frontend/src/lib/ui/ListPageHeader.svelte b/frontend/src/lib/ui/ListPageHeader.svelte
+index 6fbf9f84a668ab23e019850a40bfb0fccfdffba4..6de10f2152897230d148a818ddee218cb1a66959 100644
+--- a/frontend/src/lib/ui/ListPageHeader.svelte
++++ b/frontend/src/lib/ui/ListPageHeader.svelte
+@@ -44,6 +44,8 @@
+ 		/** The square button before the title, or a mono caps link over it. */
+ 		backStyle?: 'button' | 'link';
+ 		actions?: Snippet;
++		/** A catalogue action below its count, spanning the next row on phones. */
++		countAction?: Snippet;
+ 		/** A spaced mono line over the title. */
+ 		eyebrow?: string;
+ 		/** Step a long title down in size (a typed query). */
+@@ -76,6 +78,7 @@
+ 		backLabel = 'Back',
+ 		backStyle = 'button',
+ 		actions,
++		countAction,
+ 		eyebrow,
+ 		fitTitle = false,
+ 		below,
+@@ -102,7 +105,7 @@
+ <header
+ 	class="dn-lph"
+ 	class:dn-lph--back={backHref && backStyle === 'button'}
+-	class:dn-lph--actions={actions}
++	class:dn-lph--actions={actions || countAction}
+ 	class:dn-lph--snug={snugTitle}
+ 	class:dn-lph--tagline={tagline}
+ 	class:dn-lph--mark={mark}
+@@ -165,10 +168,13 @@
+ 					/>
+ 				</svg>
+ 			</p>
+-		{:else if count || facts || ticket}
++		{:else if count || countAction || facts || ticket}
+ 			{#if !stroke}<span class="dn-decor dn-lph__rule" aria-hidden="true"></span>{/if}
+-			<div class="dn-lph__meta">
++			<div class="dn-lph__meta" class:dn-lph__meta--action={countAction}>
+ 				{#if count}<p class="dn-lph__count">{count}</p>{/if}
++				{#if countAction}
++					<div class="dn-lph__actions">{@render countAction()}</div>
++				{/if}
+ 				{#if facts}
+ 					<BarcodeTicket
+ 						figure={facts.figure}
+@@ -426,6 +432,19 @@
+ 		padding-bottom: 1.5rem;
+ 	}
+ 
++	.dn-lph__meta--action {
++		gap: 1rem;
++		padding-top: 0;
++	}
++	.dn-lph__meta--action .dn-lph__actions {
++		margin-left: 0;
++		padding-bottom: 0;
++		justify-content: flex-start;
++	}
++	.dn-lph__meta--action .dn-lph__count {
++		white-space: normal;
++	}
++
+ 	@media (max-width: 1399px) {
+ 		.dn-lph__title {
+ 			font-size: calc(5rem * var(--dn-lph-scale, 1));
 diff --git a/frontend/src/routes/album/[id]/page.svelte.spec.ts b/frontend/src/routes/album/[id]/page.svelte.spec.ts
 index 276610376d6b1647354551aa6af77ef035147b8b..6c1047667ddcb7700cfd18945ac5b108a32654c1 100644
 --- a/frontend/src/routes/album/[id]/page.svelte.spec.ts
