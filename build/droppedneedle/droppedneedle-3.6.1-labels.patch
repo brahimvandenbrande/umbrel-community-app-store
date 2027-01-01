@@ -2273,18 +2273,9 @@ index ab0bead4ff2f883e8a93743b0a2145b09eb62bb9..70941f39738c45e85c36d96261732afc
                  toolbar: track_toolbar(filter, effective_favorites),
                  filter_values,
 diff --git a/server/catalog/src/local/sql/mod.rs b/server/catalog/src/local/sql/mod.rs
-index aed566dc17ba0b211a0ee1f5bc93c1c37aae0aaa..60772a44f4e0b0401a79ddd681b9fd4e2595a5db 100644
+index aed566dc17ba0b211a0ee1f5bc93c1c37aae0aaa..eee51624cae003097d2ace92a8e2010d08d41824 100644
 --- a/server/catalog/src/local/sql/mod.rs
 +++ b/server/catalog/src/local/sql/mod.rs
-@@ -138,7 +138,7 @@ droppedneedle_kernel::sql! {
-         + " AND (? IS NULL OR " + (rated_within!("album", "a.id"))
-         + ") AND (? IS NULL OR a.id IN (SELECT value FROM json_each(?))) \
-          AND (? IS NULL OR a.id IN ( \
--             SELECT tg.local_album_id \
-+             WITH wanted AS (SELECT value FROM json_each(?)) SELECT tg.local_album_id \
-              FROM local_track_genres g \
-              CROSS JOIN local_tracks tg ON tg.id = g.local_track_id AND tg.availability = 'indexed' \
-              WHERE g.folded_name = ? \
 @@ -356,7 +356,7 @@ droppedneedle_kernel::sql! {
          + (track_loudness_join!());
      /// The album, artist, genre, format, rating and lossless filters of the
