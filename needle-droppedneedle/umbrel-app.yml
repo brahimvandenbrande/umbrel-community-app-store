@@ -28,7 +28,7 @@ environment:
     note: Completed slskd downloads as seen inside DroppedNeedle. Must match slskd's completed folder.
 category: media
 name: DroppedNeedle
-version: "3.6.1-labels.4"
+version: "3.6.1-labels.5"
 tagline: Request, discover, and play your music
 description: >-
   Connect a running slskd in Settings > Sources using its internal URL
@@ -47,6 +47,12 @@ description: >-
   and file completed downloads, discover albums, and play your library.
   slskd is a separate optional app so an existing installation can be reused.
 releaseNotes: >-
+  Trusted users and administrators can turn on Auto-download future releases
+  for individual record labels. The daily check looks for new albums from
+  the next UTC day onwards. It skips reissues and music already on this
+  server. Each label starts off. This update adds a database table for
+  your choices. Back up your app data before upgrading.
+
   Add all to library now previews the albums you can add from this server
   and the missing albums you can request. Each album counts once across
   formats. The preview skips albums you own, pending approvals and active
