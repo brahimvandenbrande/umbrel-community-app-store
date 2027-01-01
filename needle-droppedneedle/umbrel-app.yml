@@ -28,7 +28,7 @@ environment:
     note: Completed slskd downloads as seen inside DroppedNeedle. Must match slskd's completed folder.
 category: media
 name: DroppedNeedle
-version: "3.6.1-labels.3"
+version: "3.6.1-labels.4"
 tagline: Request, discover, and play your music
 description: >-
   Connect a running slskd in Settings > Sources using its internal URL
@@ -47,9 +47,12 @@ description: >-
   and file completed downloads, discover albums, and play your library.
   slskd is a separate optional app so an existing installation can be reused.
 releaseNotes: >-
-  Label pages now show albums already in your library across formats. The Add
-  button sits below the release count, with room for its keyboard focus ring.
-  The bulk action still skips albums you own and adds each local album once.
+  Add all to library now previews the albums you can add from this server
+  and the missing albums you can request. Each album counts once across
+  formats. The preview skips albums you own, pending approvals and active
+  album requests. Confirming can start downloads under your usual approval
+  and request limits. The result shows how many were added, requested or
+  skipped.
 
   If MusicBrainz rate limits album identification, DroppedNeedle now tries
   further BrainzMash searches before deferring the album. Label pages can
@@ -57,7 +60,7 @@ releaseNotes: >-
   refuses the direct lookup. Mirror search results are limited to labels
   credited on the first page of matching releases.
 
-  Search for a record label, open its catalogue and see which exact editions you
+  Search for a record label, open its catalogue and see which albums you
   already have. This ARM64 package combines DroppedNeedle 3.6.1 with label
   discovery from PR #1268 and preserves shared label aliases, OpenSubsonic and
   Jellyfin label credits, canonical genres, WAV naming, MusicBrainz fallback
