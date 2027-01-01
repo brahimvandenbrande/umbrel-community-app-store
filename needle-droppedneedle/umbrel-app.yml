@@ -28,7 +28,7 @@ environment:
     note: Completed slskd downloads as seen inside DroppedNeedle. Must match slskd's completed folder.
 category: media
 name: DroppedNeedle
-version: "3.6.1-labels.1"
+version: "3.6.1-labels.2"
 tagline: Request, discover, and play your music
 description: >-
   Connect a running slskd in Settings > Sources using its internal URL
@@ -47,6 +47,12 @@ description: >-
   and file completed downloads, discover albums, and play your library.
   slskd is a separate optional app so an existing installation can be reused.
 releaseNotes: >-
+  If MusicBrainz rate limits album identification, DroppedNeedle now tries
+  further BrainzMash searches before deferring the album. Label pages can
+  recover the label name from a matching release credit when the mirror
+  refuses the direct lookup. Mirror search results are limited to labels
+  credited on the first page of matching releases.
+
   Search for a record label, open its catalogue and see which exact editions you
   already have. This ARM64 package combines DroppedNeedle 3.6.1 with label
   discovery from PR #1268 and preserves shared label aliases, OpenSubsonic and

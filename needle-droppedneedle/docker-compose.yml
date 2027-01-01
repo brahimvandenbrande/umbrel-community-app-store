@@ -7,7 +7,7 @@ services:
       PROXY_AUTH_WHITELIST: /subsonic/rest/*
 
   server:
-    image: ghcr.io/brahimvandenbrande/droppedneedle:3.6.1-labels.1@sha256:e95fb109a01777e4d4e9827e87c3b168f49f34c5dfc629c5f07dfdec7b34f23d
+    image: ghcr.io/brahimvandenbrande/droppedneedle:3.6.1-labels.2@sha256:ba04b41b327450c790ca04125c07e3e2cb3536aa943ec1314349d6432a6555f5
     init: true
     environment:
       PUID: "1000"
