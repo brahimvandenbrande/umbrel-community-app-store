@@ -1705,6 +1705,75 @@ index 2eed97ce6a79f58df15d440cbcf77fa0ccbcb432..ab99a1a24a802474a20f7cbcd0029d73
  		});
  		await searchInput.fill('Broadcast');
  		await page.getByRole('button', { name: 'Search', exact: true }).click();
+diff --git a/server/acquire/src/drop_import/identify.rs b/server/acquire/src/drop_import/identify.rs
+index b7c3f2e5e69d5df613f0111d01989dfe5a6c2535..8c6e9405ae53a8b62326d0ef21c6d4c3a86b0853 100644
+--- a/server/acquire/src/drop_import/identify.rs
++++ b/server/acquire/src/drop_import/identify.rs
+@@ -479,7 +479,7 @@ pub async fn assigned(
+                 target.release_mbid = None;
+                 target.edition_mode = crate::edition::EditionMode::AnyOfGroup;
+             }
+-            Err(error) => return Outcome::Unavailable(error.0),
++            Err(error) => return Outcome::Unavailable(error.to_string()),
+         }
+     }
+     if releases.is_empty()
+@@ -490,13 +490,13 @@ pub async fn assigned(
+                 releases.push(release);
+             }
+             Ok(_) => {}
+-            Err(error) => return Outcome::Unavailable(error.0),
++            Err(error) => return Outcome::Unavailable(error.to_string()),
+         }
+     }
+     if target.release_mbid.is_none() {
+         let mut hits = match library.group_releases(&group, PERSON).await {
+             Ok(hits) => hits,
+-            Err(error) => return Outcome::Unavailable(error.0),
++            Err(error) => return Outcome::Unavailable(error.to_string()),
+         };
+         let files = landing.audio.len();
+         hits.sort_by_key(|hit| {
+@@ -510,7 +510,7 @@ pub async fn assigned(
+                     releases.push(release);
+                 }
+                 Ok(_) => {}
+-                Err(error) => return Outcome::Unavailable(error.0),
++                Err(error) => return Outcome::Unavailable(error.to_string()),
+             }
+         }
+     }
+@@ -558,7 +558,7 @@ async fn by_fingerprint(
+         if let Some(release) = library
+             .release(&id, RequestPriority::BackgroundSync)
+             .await
+-            .map_err(|error| FingerprintFailure::MusicBrainz(error.0))?
++            .map_err(|error| FingerprintFailure::MusicBrainz(error.to_string()))?
+         {
+             releases.push(release);
+         }
+diff --git a/server/acquire/src/drop_import/loose/mod.rs b/server/acquire/src/drop_import/loose/mod.rs
+index ccdbb6c7cad0452329e7b569d70f3652a8afd5d7..1ef0c49b745bff47338c44061e9bf620755d1f2d 100644
+--- a/server/acquire/src/drop_import/loose/mod.rs
++++ b/server/acquire/src/drop_import/loose/mod.rs
+@@ -137,7 +137,7 @@ async fn load_owned_release(
+         Err(error) => {
+             tracing::warn!(
+                 release_mbid,
+-                detail = %error.0,
++                detail = %error,
+                 "loose import: owned release lookup failed"
+             );
+             Err(FolderRun::Waits)
+@@ -856,7 +856,7 @@ impl DropImports {
+                     Err(error) => {
+                         tracing::warn!(
+                             release_mbid = %candidate.release_id,
+-                            detail = %error.0,
++                            detail = %error,
+                             "loose import: release lookup failed"
+                         );
+                         return Err(FolderRun::Waits);
 diff --git a/server/acquire/src/imports/spotify_albums/mod.rs b/server/acquire/src/imports/spotify_albums/mod.rs
 index 20045a09c4fe0f911d83f3a06e7d770ff6d2fe63..327d90e01837f56d20913d48d3f92ebd98b67ff5 100644
 --- a/server/acquire/src/imports/spotify_albums/mod.rs
@@ -1718,6 +1787,126 @@ index 20045a09c4fe0f911d83f3a06e7d770ff6d2fe63..327d90e01837f56d20913d48d3f92ebd
              cache: self.cache.clone(),
              priority,
          })
+diff --git a/server/acquire/src/landing/matching/choose.rs b/server/acquire/src/landing/matching/choose.rs
+index 867ec4190fac29ff59b788b308d931cb3822853d..b155df74ff39114bf5bd9eb44eee3eae56486735 100644
+--- a/server/acquire/src/landing/matching/choose.rs
++++ b/server/acquire/src/landing/matching/choose.rs
+@@ -81,7 +81,7 @@ pub(super) async fn take_album_copies(
+     let Some(album) = library
+         .release(&tagged, PRIORITY)
+         .await
+-        .map_err(|error| error.0)?
++        .map_err(|error| error.to_string())?
+     else {
+         return Ok(copies);
+     };
+@@ -184,7 +184,7 @@ pub async fn album_copy_proven(
+             Ok(_) => {}
+             Err(error) => {
+                 tracing::debug!(
+-                    error = error.0,
++                    error = %error,
+                     "tagged release unreadable; not proof of an album copy"
+                 );
+             }
+@@ -200,7 +200,7 @@ pub async fn album_copy_proven(
+         Ok(hits) => hits,
+         Err(error) => {
+             tracing::debug!(
+-                error = error.0,
++                error = %error,
+                 "album search failed; not proof of an album copy"
+             );
+             return false;
+@@ -218,7 +218,7 @@ pub async fn album_copy_proven(
+         Ok(None) => return false,
+         Err(error) => {
+             tracing::debug!(
+-                error = error.0,
++                error = %error,
+                 "album release unreadable; not proof of an album copy"
+             );
+             return false;
+@@ -295,7 +295,7 @@ pub async fn merged_recordings(
+         if let Some(canonical) = library
+             .canonical_recording(&mbid, priority)
+             .await
+-            .map_err(|error| error.0)?
++            .map_err(|error| error.to_string())?
+             && canonical != mbid
+         {
+             aliases.insert(mbid, canonical);
+@@ -330,7 +330,7 @@ pub(super) async fn recall(
+     local: &LocalAlbum,
+ ) -> Result<Recalled, String> {
+     let mut releases: Vec<Release> = Vec::new();
+-    let error = |error: droppedneedle_library::identify::sources::SourceError| error.0;
++    let error = |error: droppedneedle_library::identify::sources::SourceError| error.to_string();
+     let mut preferred_group: Option<String> = None;
+     let in_group = |release: &Release, preferred_group: &Option<String>| {
+         target.release_group_mbid.is_empty()
+diff --git a/server/acquire/src/landing/matching/mod.rs b/server/acquire/src/landing/matching/mod.rs
+index 582e4cec61bc3dcb1c46a529cb95999c2be413a6..9f92dee8720505e4491f682136b23c388cfc197a 100644
+--- a/server/acquire/src/landing/matching/mod.rs
++++ b/server/acquire/src/landing/matching/mod.rs
+@@ -472,7 +472,7 @@ async fn check_single_from_parent(
+             TaggedReleaseLookup::NotChecked => match library.release(&tagged, PRIORITY).await {
+                 Ok(found) => found,
+                 Err(error) => {
+-                    summary.state = MatchState::Unavailable(error.0);
++                    summary.state = MatchState::Unavailable(error.to_string());
+                     summary.found = None;
+                     summary.single_from_parent = None;
+                     return;
+@@ -627,7 +627,7 @@ async fn check_single_from_parent(
+                 }
+                 Ok(None) => {}
+                 Err(error) => {
+-                    summary.state = MatchState::Unavailable(error.0);
++                    summary.state = MatchState::Unavailable(error.to_string());
+                     summary.found = None;
+                     summary.single_from_parent = None;
+                     return;
+@@ -780,7 +780,7 @@ async fn check_pinned_sibling(
+         Ok(Some(release)) => release,
+         Ok(None) => return TaggedReleaseLookup::Checked(None),
+         Err(error) => {
+-            summary.state = MatchState::Unavailable(error.0);
++            summary.state = MatchState::Unavailable(error.to_string());
+             summary.found = None;
+             summary.sibling_check = SiblingCheck::None;
+             return TaggedReleaseLookup::Checked(None);
+@@ -900,7 +900,7 @@ async fn releases_content_equivalent(
+             if let Some(canonical) = library
+                 .canonical_recording(&t_id, PRIORITY)
+                 .await
+-                .map_err(|error| error.0)?
++                .map_err(|error| error.to_string())?
+             {
+                 let canonical = canonical.trim().to_ascii_lowercase();
+                 if !canonical.is_empty() && canonical != t_id {
+@@ -920,7 +920,7 @@ async fn releases_content_equivalent(
+             if let Some(canonical) = library
+                 .canonical_recording(&p_id, PRIORITY)
+                 .await
+-                .map_err(|error| error.0)?
++                .map_err(|error| error.to_string())?
+             {
+                 let canonical = canonical.trim().to_ascii_lowercase();
+                 if !canonical.is_empty() && canonical != p_id {
+diff --git a/server/acquire/src/landing/target.rs b/server/acquire/src/landing/target.rs
+index 83fc1fb99f275e6f85741fe987281709a4eb9c2a..9e97960f04e2ae3b70cf8913f9be8f3addcadab0 100644
+--- a/server/acquire/src/landing/target.rs
++++ b/server/acquire/src/landing/target.rs
+@@ -481,7 +481,7 @@ async fn heard_through_merges(
+                     .canonical_recording(&id, droppedneedle_providers::RequestPriority::BackgroundSync)
+                     .await
+                     .unwrap_or_else(|error| {
+-                        tracing::info!(error = %error.0, recording = id, "merged recording not looked up");
++                        tracing::info!(error = %error, recording = id, "merged recording not looked up");
+                         failed = true;
+                         None
+                     });
 diff --git a/server/catalog/src/local/admin_library/mod.rs b/server/catalog/src/local/admin_library/mod.rs
 index 417121f4a1cbe5eeb36aa178220ad2c6fb922bc8..f47d836c4da1bcaaf77366bb1d342d435a48cb08 100644
 --- a/server/catalog/src/local/admin_library/mod.rs
