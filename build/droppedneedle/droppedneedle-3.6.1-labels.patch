@@ -59,10 +59,10 @@ index fa37eca8c4f21197f66d9af2c76127e229d9f711..2341e8cc87205926f74fd45eccd07daa
 +Electronic, House and Deep House stay separate. Original tags and music files
 +are unchanged. Refresh your player's library to replace cached genre names.
 diff --git a/docs/discovery.md b/docs/discovery.md
-index b13d2010a823ff08f063228ce6018e36cd889e5c..e1b5afa9778afc4ef1716be242c1e3c596d3c3ce 100644
+index b13d2010a823ff08f063228ce6018e36cd889e5c..e2c943a1c08fc48ba52d021847178874159673e7 100644
 --- a/docs/discovery.md
 +++ b/docs/discovery.md
-@@ -421,3 +421,32 @@ Spotify links need Spotify set up by an admin under Settings > Services > Spotif
+@@ -421,3 +421,41 @@ Spotify links need Spotify set up by an admin under Settings > Services > Spotif
  Each new link pasted costs one call to its service and one MusicBrainz search, or two when the ISRC finds nothing. A Spotify short link adds the short-link lookup and at most one redirect hop before the Spotify Web API track read, cached for a day like other links. Spotify also hands out a token, which is reused until it expires, about an hour. A YouTube link is read through YouTube's embed information, which spends none of the daily YouTube quota. Both answers are kept for a day, so pasting the same link again asks nothing.
  
  On an iPhone, a shortcut puts DroppedNeedle in the share sheet. In the Shortcuts app, make a shortcut, turn on Show in Share Sheet and let it receive URLs and text. Add three actions: URL Encode with the Shortcut Input, a Text action holding your server's address, then `/search?q=`, then the encoded text, and Open URLs with that text.
@@ -88,6 +88,15 @@ index b13d2010a823ff08f063228ce6018e36cd889e5c..e1b5afa9778afc4ef1716be242c1e3c5
 +in batches of up to 500. Normal request limits and approvals apply. Approved
 +requests can start downloads automatically. Results show additions, requests
 +and skips separately.
++
++**Auto-download future releases** is a separate per-account switch on each
++label for trusted users and administrators. It starts off. Enable it to check
++the label daily for official first releases from the next UTC day onwards.
++A release needs a full date on both its edition and its release group.
++The daily check follows release-type preferences and skips reissues, albums on
++the server and groups with request history. Quotas and source settings apply.
++Turn it off here to stop future requests. Requests already submitted stay on
++the Requests page. Turning it back on sets a new start date.
 +
 +Catalogue pages share the provider cache for seven days; label searches for
 +one hour. Concurrent identical requests share one fetch. A cold search needs
@@ -135,10 +144,10 @@ index 56f1c890a3c40e79ddb5ed16837772b653e2ac2d..0d6ced42f73875ca825fecc37beeaaf7
  This page covers which source you start on, using BrainzMash, contributing a mirror to the BrainzMash pool, and setting up your own mirror. Where the details come from is at the end.
  
 diff --git a/frontend/src/lib/api/v3/openapi.d.ts b/frontend/src/lib/api/v3/openapi.d.ts
-index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f815ae2866 100644
+index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..d6542608392da52f10e19526eca9ddd7cee6afb0 100644
 --- a/frontend/src/lib/api/v3/openapi.d.ts
 +++ b/frontend/src/lib/api/v3/openapi.d.ts
-@@ -4447,6 +4447,57 @@ export interface paths {
+@@ -4447,6 +4447,75 @@ export interface paths {
          patch?: never;
          trace?: never;
      };
@@ -176,6 +185,24 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
 +        patch?: never;
 +        trace?: never;
 +    };
++    "/api/v3/labels/{label_mbid}/auto-download": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        /** Read this account's future-release setting for a record label. */
++        get: operations["label_watch_status"];
++        /** Change this account's automatic requests for future releases on one label. */
++        put: operations["change_label_watch"];
++        post?: never;
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
 +    "/api/v3/labels/{label_mbid}/releases": {
 +        parameters: {
 +            query?: never;
@@ -196,7 +223,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
      "/api/v3/library/activity": {
          parameters: {
              query?: never;
-@@ -8438,6 +8489,23 @@ export interface paths {
+@@ -8438,6 +8507,23 @@ export interface paths {
          patch?: never;
          trace?: never;
      };
@@ -220,7 +247,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
      "/api/v3/me/library/restore": {
          parameters: {
              query?: never;
-@@ -12908,6 +12976,24 @@ export interface paths {
+@@ -12908,6 +12994,24 @@ export interface paths {
          patch?: never;
          trace?: never;
      };
@@ -245,7 +272,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
      "/api/v3/settings/retention/unheld-preview": {
          parameters: {
              query?: never;
-@@ -15248,6 +15334,8 @@ export interface components {
+@@ -15248,6 +15352,8 @@ export interface components {
              country?: string | null;
              /** @description First label. */
              label?: string | null;
@@ -254,7 +281,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
              /**
               * @description Why that edition: `chosen` (by a person), `owned` (the best fit for
               *     the library's files), `file_count` or `preferred` (the edition
-@@ -24116,6 +24204,22 @@ export interface components {
+@@ -24116,6 +24222,37 @@ export interface components {
           * @enum {string}
           */
          KeptWhy: "changed" | "not_in_bin" | "not_plain_file" | "unreadable";
@@ -274,10 +301,25 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
 +            release_type?: string | null;
 +            title: string;
 +        };
++        /** @description A label auto-download setting for the current listener. */
++        LabelWatch: {
++            /**
++             * Format: int64
++             * @description Last complete provider check in UTC seconds.
++             */
++            checked_at?: number | null;
++            /** @description Whether this caller wants future releases from this label. */
++            enabled: boolean;
++            /**
++             * Format: int64
++             * @description Opt-in time in UTC seconds.
++             */
++            started_at?: number | null;
++        };
          /** @description Confirmation that credentials were stored. */
          LastFmConfiguredResponse: {
              /** @description Always true when this response is returned. */
-@@ -28778,6 +28882,28 @@ export interface components {
+@@ -28778,6 +28915,28 @@ export interface components {
              total: number | null;
          };
          /** @description One page of a list. */
@@ -306,7 +348,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
          Page_LaterAlbum: {
              items: {
                  /**
-@@ -29100,6 +29226,22 @@ export interface components {
+@@ -29100,6 +29259,22 @@ export interface components {
              total: number | null;
          };
          /** @description One page of a list. */
@@ -329,7 +371,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
          Page_ReleaseEditionView: {
              items: {
                  artist_name: string;
-@@ -32161,6 +32303,28 @@ export interface components {
+@@ -32161,6 +32336,28 @@ export interface components {
           * @enum {string}
           */
          RecipeQuality: "below_192" | "192_255" | "256_319" | "320_plus" | "cd" | "24_48" | "24_96" | "24_192" | "hi_res" | "custom";
@@ -358,7 +400,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
          /** @description One recording's ListenBrainz counts. */
          RecordingPopularity: {
              /**
-@@ -32426,6 +32590,12 @@ export interface components {
+@@ -32426,6 +32623,12 @@ export interface components {
               */
              year?: number | null;
          };
@@ -371,7 +413,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
          ReleaseMediumDraft: {
              format: components["schemas"]["ReleaseTextField"];
              /** Format: int64 */
-@@ -51329,6 +51499,128 @@ export interface operations {
+@@ -51329,6 +51532,221 @@ export interface operations {
              };
          };
      };
@@ -455,6 +497,99 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
 +            };
 +        };
 +    };
++    label_watch_status: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path: {
++                /** @description Label MBID */
++                label_mbid: string;
++            };
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["LabelWatch"];
++                };
++            };
++            /** @description Invalid label ID */
++            400: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["ErrorEnvelope"];
++                };
++            };
++            /** @description Sign in required */
++            401: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["ErrorEnvelope"];
++                };
++            };
++        };
++    };
++    change_label_watch: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path: {
++                /** @description Label MBID */
++                label_mbid: string;
++            };
++            cookie?: never;
++        };
++        requestBody: {
++            content: {
++                "application/json": components["schemas"]["AutoDownloadBody"];
++            };
++        };
++        responses: {
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["LabelWatch"];
++                };
++            };
++            /** @description Invalid label ID */
++            400: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["ErrorEnvelope"];
++                };
++            };
++            /** @description Sign in required */
++            401: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["ErrorEnvelope"];
++                };
++            };
++            /** @description Enabling requires a trusted account */
++            403: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["ErrorEnvelope"];
++                };
++            };
++        };
++    };
 +    label_releases: {
 +        parameters: {
 +            query?: {
@@ -500,7 +635,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
      library_activity: {
          parameters: {
              query?: never;
-@@ -64460,6 +64752,38 @@ export interface operations {
+@@ -64460,6 +64878,38 @@ export interface operations {
              };
          };
      };
@@ -539,7 +674,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f8
      restore_to_library_handler: {
          parameters: {
              query?: never;
-@@ -74641,6 +74965,59 @@ export interface operations {
+@@ -74641,6 +75091,59 @@ export interface operations {
              };
          };
      };
@@ -690,10 +825,10 @@ index 5f25ecc9cf5d4ba6e60e51defd68d6aa5195b140..2e22b06e4e3c03e5aa5675ca69a07c31
  	library_scan_filesystem_watcher: settingsPath('scanning'),
 diff --git a/frontend/src/lib/features/labels/components/LabelPage.svelte b/frontend/src/lib/features/labels/components/LabelPage.svelte
 new file mode 100644
-index 0000000000000000000000000000000000000000..e4ede3d68f9aa742f8cd68fd127ad8ef845f120c
+index 0000000000000000000000000000000000000000..40f23284f752f9e2055edc1a47148437d76f69a9
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/components/LabelPage.svelte
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,276 @@
 +<script lang="ts">
 +	import { onDestroy } from 'svelte';
 +	import { useQueryClient } from '@tanstack/svelte-query';
@@ -703,9 +838,13 @@ index 0000000000000000000000000000000000000000..e4ede3d68f9aa742f8cd68fd127ad8ef
 +		getLabelQuery,
 +		getLabelReleasesQuery,
 +		getLabelPreviewQuery,
++		getLabelWatchQuery,
 +		type LabelSelection
 +	} from '../queries/LabelQueries.svelte';
-+	import { createAddLabelAlbumsMutation } from '../queries/LabelMutations.svelte';
++	import {
++		createAddLabelAlbumsMutation,
++		createLabelWatchMutation
++	} from '../queries/LabelMutations.svelte';
 +	import { authStore } from '$lib/stores/authStore.svelte';
 +	import { toastStore } from '$lib/stores/toast';
 +	import ListPageHeader from '$lib/ui/ListPageHeader.svelte';
@@ -721,6 +860,13 @@ index 0000000000000000000000000000000000000000..e4ede3d68f9aa742f8cd68fd127ad8ef
 +	const label = getLabelQuery(() => id);
 +	const catalogue = getLabelReleasesQuery(() => id);
 +	const add = createAddLabelAlbumsMutation();
++	const watch = getLabelWatchQuery(() => id);
++	const changeWatch = createLabelWatchMutation();
++	function toggleWatch() {
++		const userId = authStore.user?.id;
++		if (!watch.data || !userId || changeWatch.isPending) return;
++		changeWatch.mutate({ userId, labelId: id, enabled: !watch.data.enabled });
++	}
 +	const editions = $derived(catalogue.data?.pages.flatMap((page) => page.items) ?? []);
 +	const total = $derived(catalogue.data?.pages[0]?.total);
 +	let preparing = $state(false);
@@ -830,6 +976,46 @@ index 0000000000000000000000000000000000000000..e4ede3d68f9aa742f8cd68fd127ad8ef
 +				</Button>
 +			{/snippet}
 +		</ListPageHeader>
++		{#if authStore.isTrusted}
++			<div
++				class="mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-line py-4 sm:mx-6 lg:mx-8"
++			>
++				<div class="min-w-0 flex-1 basis-64">
++					<p class="font-medium">Auto-download future releases</p>
++					<p class="text-sm text-muted" id="label-watch-description">
++						{#if watch.isError}
++							Couldn’t read this label’s setting.
++						{:else}
++							Checks daily for albums first released after the day you switch it on (UTC). Skips
++							reissues and music on this server.
++							{#if watch.data?.enabled}
++								{watch.data.checked_at
++									? 'Last checked ' +
++										new Date(watch.data.checked_at * 1000).toLocaleDateString() +
++										'.'
++									: 'First check pending.'}
++							{/if}
++						{/if}
++					</p>
++				</div>
++				{#if watch.isError}
++					<Button variant="outline" onclick={() => watch.refetch()}>Try again</Button>
++				{:else}
++					<Button
++						variant="outline"
++						active={!!watch.data?.enabled}
++						aria-pressed={!!watch.data?.enabled}
++						aria-label="Auto-download future releases"
++						aria-describedby="label-watch-description"
++						loading={changeWatch.isPending || watch.isPending}
++						disabled={!watch.data || changeWatch.isPending || watch.isFetching}
++						onclick={toggleWatch}
++					>
++						{watch.data?.enabled ? 'On' : 'Off'}
++					</Button>
++				{/if}
++			</div>
++		{/if}
 +	{/snippet}
 +</QueryBoundary>
 +
@@ -921,10 +1107,10 @@ index 0000000000000000000000000000000000000000..e4ede3d68f9aa742f8cd68fd127ad8ef
 +/>
 diff --git a/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts b/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..10d392857dcc199e4910eac3a6b3cfc23952ad27
+index 0000000000000000000000000000000000000000..a4913d542d03a5120fb92b44c34595a99232fcee
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,252 @@
 +import { page } from 'vitest/browser';
 +import '../../../../app.css';
 +import { beforeEach, expect, it, vi } from 'vitest';
@@ -1145,6 +1331,38 @@ index 0000000000000000000000000000000000000000..10d392857dcc199e4910eac3a6b3cfc2
 +	expect(api.calls('POST /api/v3/me/library/albums/held')).toHaveLength(0);
 +	expect(api.calls('POST /api/v3/requests/batches')).toHaveLength(0);
 +});
++
++it('enables a label independently of the catalogue and can switch it off again', async () => {
++	signInAs('admin');
++	const path = 'PUT /api/v3/labels/{label_mbid}/auto-download';
++	let enabled = false;
++	const status = () => ({ enabled, started_at: enabled ? 1800000000 : null, checked_at: null });
++	const api = fakeApi({
++		'GET /api/v3/labels/{label_mbid}': label,
++		'GET /api/v3/labels/{label_mbid}/releases': {
++			items: [release('Old edition', null, 'not_held')],
++			total: 1,
++			next_cursor: null
++		},
++		'GET /api/v3/labels/{label_mbid}/auto-download': status,
++		'PUT /api/v3/labels/{label_mbid}/auto-download': ({ body }) => {
++			enabled = (body as { enabled: boolean }).enabled;
++			return status();
++		}
++	});
++	await renderWithQuery(LabelPage, { id });
++	const switcher = page.getByRole('button', { name: 'Auto-download future releases' });
++	await expect.element(switcher).toHaveAttribute('aria-pressed', 'false');
++	expect(api.calls(path)).toHaveLength(0);
++	await switcher.click();
++	await expect.element(switcher).toHaveAttribute('aria-pressed', 'true');
++	await expect.element(page.getByText(/First check pending/)).toBeVisible();
++	await switcher.click();
++	await expect.element(switcher).toHaveAttribute('aria-pressed', 'false');
++	expect(api.calls(path).map((x) => x.body)).toEqual([{ enabled: true }, { enabled: false }]);
++	expect(api.calls('POST /api/v3/requests/batches')).toHaveLength(0);
++	expect(api.calls('POST /api/v3/me/library/albums/held')).toHaveLength(0);
++});
 diff --git a/frontend/src/lib/features/labels/components/LabelSearchResults.svelte b/frontend/src/lib/features/labels/components/LabelSearchResults.svelte
 new file mode 100644
 index 0000000000000000000000000000000000000000..67071b93d4adeac9b9beddbae4c8cce84d755a2b
@@ -1212,10 +1430,16 @@ index 0000000000000000000000000000000000000000..67071b93d4adeac9b9beddbae4c8cce8
 +</section>
 diff --git a/frontend/src/lib/features/labels/queries/LabelMutations.svelte.ts b/frontend/src/lib/features/labels/queries/LabelMutations.svelte.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2b7f916e5c71703ce87a883d54793b145bf178d4
+index 0000000000000000000000000000000000000000..5228428eee6838c3548072a75b66116f02ee1206
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/queries/LabelMutations.svelte.ts
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,131 @@
++import { useQueryClient } from '@tanstack/svelte-query';
++import {
++	setQueryDataWithPersister,
++	invalidateQueriesWithPersister
++} from '$lib/queries/QueryClient';
++import { LabelQueryKeyFactory } from './LabelQueryKeyFactory';
 +import { api } from '$lib/api/client';
 +import { v3 } from '$lib/api/v3/endpoint';
 +import { authStore } from '$lib/stores/authStore.svelte';
@@ -1302,12 +1526,51 @@ index 0000000000000000000000000000000000000000..2b7f916e5c71703ce87a883d54793b14
 +		},
 +		effects: (_data, vars) => refresh(vars.userId)
 +	}));
++
++/** Changing a label watch never subscribes the listener to its artists. */
++export function createLabelWatchMutation() {
++	const client = useQueryClient();
++	return createAppMutation(() => ({
++		mutationKey: ['labels', 'watch'],
++		effects: () => [],
++		mutationFn: async (vars: { labelId: string; userId: string; enabled: boolean }) => {
++			checkAccount(vars.userId);
++			await client.cancelQueries({
++				queryKey: LabelQueryKeyFactory.watch(vars.userId, vars.labelId),
++				exact: true
++			});
++			checkAccount(vars.userId);
++			return api.v3.PUT(
++				v3('/api/v3/labels/{label_mbid}/auto-download', { path: { label_mbid: vars.labelId } }),
++				{ enabled: vars.enabled }
++			);
++		},
++		onSuccess: (watch, vars) => {
++			if (authStore.user?.id !== vars.userId) return;
++			return setQueryDataWithPersister<typeof watch>(
++				LabelQueryKeyFactory.watch(vars.userId, vars.labelId),
++				watch,
++				undefined,
++				client
++			);
++		},
++		onError: (err, vars) => {
++			if (authStore.user?.id !== vars.userId) return;
++			toastStore.fromError(err, 'Could not save this label’s auto-download setting.');
++			void invalidateQueriesWithPersister(
++				{ queryKey: LabelQueryKeyFactory.watch(vars.userId, vars.labelId) },
++				undefined,
++				{ client }
++			);
++		}
++	}));
++}
 diff --git a/frontend/src/lib/features/labels/queries/LabelQueries.svelte.ts b/frontend/src/lib/features/labels/queries/LabelQueries.svelte.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..422813394656f8f76737ba948b983550853cf584
+index 0000000000000000000000000000000000000000..281f4c1d090690a945d280c112628e3531537c5b
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/queries/LabelQueries.svelte.ts
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,165 @@
 +import { createInfiniteQuery, createQuery } from '@tanstack/svelte-query';
 +import type { Getter } from 'runed';
 +import { SvelteSet, SvelteMap } from 'svelte/reactivity';
@@ -1457,17 +1720,34 @@ index 0000000000000000000000000000000000000000..422813394656f8f76737ba948b983550
 +			}
 +		};
 +	});
++
++/** Per-account label watch. Never reuse another listener's setting. */
++export const getLabelWatchQuery = (getId: Getter<string>) =>
++	createQuery(() => {
++		const id = getId();
++		return {
++			queryKey: LabelQueryKeyFactory.watch(authStore.user?.id, id),
++			enabled: !!id && !!authStore.user?.id && authStore.isTrusted,
++			queryFn: ({ signal }) =>
++				api.v3.GET(v3('/api/v3/labels/{label_mbid}/auto-download', { path: { label_mbid: id } }), {
++					signal
++				}),
++			staleTime: 0,
++			retry: false
++		};
++	});
 diff --git a/frontend/src/lib/features/labels/queries/LabelQueryKeyFactory.ts b/frontend/src/lib/features/labels/queries/LabelQueryKeyFactory.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..bd39ffe3573046223248d49393eb0b1edb2e36d2
+index 0000000000000000000000000000000000000000..88aed8ce373ee3563b628b95f74d651c9d46ab6b
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/queries/LabelQueryKeyFactory.ts
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,12 @@
 +import { key, userScope } from '$lib/queries/keys';
 +
 +type UserId = string | null | undefined;
 +export const LabelQueryKeyFactory = {
 +	feature: 'labels',
++	watch: (userId: UserId, id: string) => key(userScope(userId), 'labels', 'watch', id),
 +	releaseRoot: (userId: UserId) => key(userScope(userId), 'labels', 'releases'),
 +	preview: (userId: UserId, id: string) => key(userScope(userId), 'labels', 'preview', id),
 +	search: (userId: UserId, query: string) => key(userScope(userId), 'labels', 'search', query),
@@ -2034,6 +2314,500 @@ index ccdbb6c7cad0452329e7b569d70f3652a8afd5d7..1ef0c49b745bff47338c44061e9bf620
                              "loose import: release lookup failed"
                          );
                          return Err(FolderRun::Waits);
+diff --git a/server/acquire/src/flows/loops/follow.rs b/server/acquire/src/flows/loops/follow.rs
+index 4f2418412d1e7eaa5ab23053859a208b6e3641ac..a8f7e40d44d719adcb6f65381e381ae67c3bdca2 100644
+--- a/server/acquire/src/flows/loops/follow.rs
++++ b/server/acquire/src/flows/loops/follow.rs
+@@ -1,5 +1,7 @@
+ //! Follow new-release poll loop: observes due followed artists and enqueues new releases.
+ 
++use super::label_poll;
++
+ use std::collections::HashSet;
+ use std::sync::Arc;
+ 
+@@ -88,6 +90,10 @@ pub async fn follow_tick(now: i64, deps: &FollowDeps) -> FollowSummary {
+             return summary;
+         }
+     }
++    if let Err(error) = label_poll::poll_due(now, deps, &types).await {
++        tracing::warn!(?error, "label poll deferred");
++        summary.errors += 1;
++    }
+     let due = match deps
+         .follows
+         .list_due(now, FOLLOW_MAX_ARTISTS_PER_TICK)
+@@ -168,9 +174,9 @@ pub async fn follow_tick(now: i64, deps: &FollowDeps) -> FollowSummary {
+ }
+ 
+ /// The release-type filter of the user preferences, normalised once.
+-struct ReleaseTypes {
+-    primary: HashSet<String>,
+-    secondary: HashSet<String>,
++pub(super) struct ReleaseTypes {
++    pub(super) primary: HashSet<String>,
++    pub(super) secondary: HashSet<String>,
+ }
+ 
+ impl ReleaseTypes {
+diff --git a/server/acquire/src/flows/loops/label_poll.rs b/server/acquire/src/flows/loops/label_poll.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d8da7e49a7cf3366dca1bd7db0caecfa9c374d7
+--- /dev/null
++++ b/server/acquire/src/flows/loops/label_poll.rs
+@@ -0,0 +1,209 @@
++//! Daily label checks. A label credit belongs to an edition, but an
++//! automatic request belongs to a release group. Never infer a first
++//! release from the date of a reissue.
++use super::{FollowDeps, follow::ReleaseTypes};
++use crate::follows::labels::DueLabel;
++use crate::requests::error::RequestsError;
++use crate::requests::models::AlbumIntake;
++use crate::requests::service::parse_utc_midnight;
++use droppedneedle_catalog::discover::record::MadeFrom;
++use droppedneedle_catalog::metadata::mapping::{first_credit, should_include_release};
++use droppedneedle_providers::musicbrainz::{Criticality, MbRelease, is_valid_mbid};
++use std::collections::BTreeMap;
++
++const PAGE: u32 = 100;
++const MAX_PAGES: u32 = 100;
++
++#[derive(Debug)]
++struct Candidate {
++    group: String,
++    artist: String,
++    title: String,
++    date: String,
++    first: Option<String>,
++}
++
++fn in_window(date: &str, since: i64, now: i64) -> bool {
++    date.is_ascii() && parse_utc_midnight(date).is_some_and(|day| day > since && day <= now)
++}
++
++fn candidate(row: MbRelease, since: i64, now: i64, types: &ReleaseTypes) -> Option<Candidate> {
++    let group = row.release_group?;
++    let date = row.date?;
++    if !is_valid_mbid(&group.id)
++        || !in_window(&date, since, now)
++        || row.status.as_deref() != Some("Official")
++        || !should_include_release(
++            group.primary_type.as_deref(),
++            &group.secondary_types,
++            Some(&types.primary),
++            Some(&types.secondary),
++            true,
++        )
++    {
++        return None;
++    }
++    let artist = if row.artist_credit.is_empty() {
++        first_credit(&group.artist_credit).0
++    } else {
++        first_credit(&row.artist_credit).0
++    };
++    let title = group.title.or(row.title)?;
++    if title.trim().is_empty() || artist.trim().is_empty() {
++        return None;
++    }
++    Some(Candidate {
++        group: group.id.to_ascii_lowercase(),
++        artist,
++        title,
++        date,
++        first: group.first_release_date,
++    })
++}
++
++/// Examine at most one label per artist-loop tick. Failed checks keep the
++/// watermark, with a one-hour retry. Allow seven days for catalogue lag.
++pub(super) async fn poll_due(
++    now: i64,
++    deps: &FollowDeps,
++    types: &ReleaseTypes,
++) -> Result<(), RequestsError> {
++    let Some(watch) = deps.follows.due_label(now).await? else {
++        return Ok(());
++    };
++    if deps.follows.label_owner(watch.id).await?.is_none() {
++        return Ok(());
++    }
++    // The opt-in instant is a hard floor even on a delayed first pass.
++    let since = watch
++        .started
++        .max(watch.checked.unwrap_or_default().saturating_sub(7 * 86400));
++    let mut groups = BTreeMap::new();
++    let mut offset = 0;
++    for _ in 0..MAX_PAGES {
++        let page = match deps
++            .poll
++            .client
++            .browse_label_releases(&watch.label, PAGE, offset)
++            .await
++        {
++            Ok(page) => page,
++            Err(error) => {
++                tracing::warn!(label=%watch.label, %error,"label catalogue unavailable; will retry");
++                return Ok(());
++            }
++        };
++        let count = page.count;
++        let size = u32::try_from(page.releases.len()).unwrap_or_default();
++        if size == 0 && u64::from(offset) < count {
++            tracing::warn!(label=%watch.label,offset,count,"incomplete label catalogue; will retry");
++            return Ok(());
++        }
++        for release in page.releases {
++            if let Some(item) = candidate(release, since, now, types) {
++                groups.entry(item.group.clone()).or_insert(item);
++            }
++        }
++        offset += size;
++        if u64::from(offset) >= count {
++            for item in groups.into_values() {
++                if !submit(deps, &watch, item, since, now).await? {
++                    return Ok(());
++                }
++            }
++            return deps.follows.label_checked(watch.id, now).await;
++        }
++    }
++    tracing::warn!(label=%watch.label,"label catalogue exceeded the daily page limit");
++    Ok(())
++}
++
++async fn submit(
++    deps: &FollowDeps,
++    watch: &DueLabel,
++    item: Candidate,
++    since: i64,
++    now: i64,
++) -> Result<bool, RequestsError> {
++    // MusicBrainz can omit the first date in the nested group. Only
++    // resolve groups with a recent label edition, never the back catalogue.
++    let first = match item.first {
++        Some(first) => Some(first),
++        None => match deps
++            .poll
++            .client
++            .lookup_release_group(&item.group, &[], Criticality::IdentityCritical)
++            .await
++        {
++            Ok(Some(found)) if found.entity.id.eq_ignore_ascii_case(&item.group) => {
++                found.entity.first_release_date
++            }
++            Ok(_) => return Ok(false),
++            Err(error) => {
++                tracing::warn!(group=%item.group,%error,"label group lookup deferred");
++                return Ok(false);
++            }
++        },
++    };
++    if !first
++        .as_deref()
++        .is_some_and(|date| date <= item.date.as_str() && in_window(date, since, now))
++        || deps.library.contains(&item.group).await
++        || deps.requests.label_already_requested(&item.group).await?
++    {
++        return Ok(true);
++    }
++    match deps.downloads.active_task_for_album(&item.group).await {
++        Ok(Some(_)) => return Ok(true),
++        Ok(None) => {}
++        Err(error) => {
++            tracing::warn!(group=%item.group,%error,"could not verify label request availability");
++            return Ok(false);
++        }
++    }
++    let Some(owner) = deps.follows.label_owner(watch.id).await? else {
++        return Ok(false);
++    };
++    let ask = AlbumIntake {
++        musicbrainz_id: item.group,
++        artist: Some(item.artist),
++        album: Some(item.title),
++        year: item.date.get(..4).and_then(|s| s.parse().ok()),
++        artist_mbid: None,
++        release_mbid: None,
++        monitor_artist: false,
++        auto_download_artist: false,
++        made_from: Some(MadeFrom::NewReleases),
++        release_date: Some(item.date),
++        search_now: false,
++    };
++    match deps.requests.request_album(&owner, &ask).await {
++        Ok(answer) => Ok(answer.success),
++        Err(RequestsError::AlreadyInLibrary) => Ok(true),
++        Err(error) => Err(error),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn only_dated_releases_after_opt_in_and_through_today() {
++        let start = parse_utc_midnight("2027-01-01").unwrap() + 3600;
++        let now = parse_utc_midnight("2027-01-05").unwrap();
++        for day in [
++            "2025-01-01",
++            "2027-01-01",
++            "2027-01-06",
++            "2027",
++            "2027-01",
++            "2027-01-00",
++            "2027-01-32",
++            "bad",
++        ] {
++            assert!(!in_window(day, start, now), "{day}");
++        }
++        assert!(in_window("2027-01-02", start, now));
++        assert!(in_window("2027-01-05", start, now));
++    }
++}
+diff --git a/server/acquire/src/flows/loops/mod.rs b/server/acquire/src/flows/loops/mod.rs
+index bbaefba6895116073602b7c18fb462d4461af7d6..01eb750eb2608336546a6f6ed1ab1f8b2c3e2d26 100644
+--- a/server/acquire/src/flows/loops/mod.rs
++++ b/server/acquire/src/flows/loops/mod.rs
+@@ -10,6 +10,7 @@
+ //! interval; the sync and prune loops wait the exact interval.
+ 
+ mod follow;
++mod label_poll;
+ mod scheduled;
+ mod sweep_sync_prune;
+ mod wanted;
+diff --git a/server/acquire/src/follows/http.rs b/server/acquire/src/follows/http.rs
+index f9e2a00fcb10a24554472ef4c2e9bc56bb131d62..78158ac55a85c7b3c9608910942f24c1dc268072 100644
+--- a/server/acquire/src/follows/http.rs
++++ b/server/acquire/src/follows/http.rs
+@@ -25,6 +25,8 @@ use crate::requests::models::ActionResponse;
+ /// `/api/v3` paths.
+ pub fn routes() -> Routes<Follows> {
+     Routes::new()
++        .user(routes!(label_watch_status))
++        .user(routes!(change_label_watch))
+         .user(routes!(set_follow_handler))
+         .user(routes!(set_auto_download_handler))
+         .admin(routes!(list_approvals_handler))
+@@ -36,6 +38,36 @@ pub fn routes() -> Routes<Follows> {
+         .admin(routes!(reject_auto_download_batch_handler))
+ }
+ 
++/// Read this account's future-release setting for a record label.
++#[utoipa::path(get, path="/api/v3/labels/{label_mbid}/auto-download", tag="collections",
++    params(("label_mbid"=String,Path,description="Label MBID")),
++    responses((status=200,body=super::labels::LabelWatch),(status=400,description="Invalid label ID"),(status=401,description="Sign in required")))]
++pub async fn label_watch_status(
++    State(follows): State<Follows>,
++    User(caller): User,
++    Path(label): Path<String>,
++) -> Result<Json<super::labels::LabelWatch>, ApiError> {
++    Ok(Json(follows.label_watch(caller.user_id(), &label).await?))
++}
++
++/// Change this account's automatic requests for future releases on one label.
++#[utoipa::path(put, path="/api/v3/labels/{label_mbid}/auto-download", tag="collections",
++    params(("label_mbid"=String,Path,description="Label MBID")),
++    request_body=AutoDownloadBody,
++    responses((status=200,body=super::labels::LabelWatch),(status=400,description="Invalid label ID"),(status=401,description="Sign in required"),(status=403,description="Enabling requires a trusted account")))]
++pub async fn change_label_watch(
++    State(follows): State<Follows>,
++    User(caller): User,
++    Path(label): Path<String>,
++    ValidJson(body): ValidJson<AutoDownloadBody>,
++) -> Result<Json<super::labels::LabelWatch>, ApiError> {
++    Ok(Json(
++        follows
++            .set_label_watch(&caller, &label, body.enabled)
++            .await?,
++    ))
++}
++
+ /// Follow or unfollow one artist.
+ #[utoipa::path(
+     put,
+diff --git a/server/acquire/src/follows/labels.rs b/server/acquire/src/follows/labels.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ec69752c5a8a930a03d56432c497a40af19af2a0
+--- /dev/null
++++ b/server/acquire/src/follows/labels.rs
+@@ -0,0 +1,135 @@
++//! An account's label subscriptions. Label IDs never become artist follows.
++use super::{Follows, sql};
++use crate::requests::error::RequestsError;
++use crate::requests::ledger::validate_mbid;
++use crate::requests::sqlite::{lane_error, read};
++use droppedneedle_auth::{LibrarySetting, Principal, Role};
++use rusqlite::{OptionalExtension, params};
++use serde::Serialize;
++use utoipa::ToSchema;
++
++#[derive(Debug, Serialize, ToSchema)]
++/// A label auto-download setting for the current listener.
++pub struct LabelWatch {
++    /// Whether this caller wants future releases from this label.
++    pub enabled: bool,
++    /// Opt-in time in UTC seconds.
++    pub started_at: Option<i64>,
++    /// Last complete provider check in UTC seconds.
++    pub checked_at: Option<i64>,
++}
++
++#[derive(Debug)]
++pub(crate) struct DueLabel {
++    pub id: i64,
++    pub label: String,
++    pub started: i64,
++    pub checked: Option<i64>,
++}
++
++impl Follows {
++    /// Read one subscriber’s setting without consulting the metadata provider.
++    pub async fn label_watch(&self, user: &str, label: &str) -> Result<LabelWatch, RequestsError> {
++        let id = validate_mbid(label)?.to_ascii_lowercase();
++        let user = user.to_owned();
++        read(self.db(), "follows.label_status", move |conn| {
++            let times: Option<(i64, Option<i64>)> = conn
++                .query_row(sql::LABEL_WATCH.text(), params![user, id], |row| {
++                    Ok((row.get(0)?, row.get(1)?))
++                })
++                .optional()?;
++            Ok(LabelWatch {
++                enabled: times.is_some(),
++                started_at: times.map(|t| t.0),
++                checked_at: times.and_then(|t| t.1),
++            })
++        })
++        .await
++    }
++
++    pub(crate) async fn set_label_watch(
++        &self,
++        caller: &Principal,
++        label: &str,
++        enabled: bool,
++    ) -> Result<LabelWatch, RequestsError> {
++        if enabled && !caller.is_curator() {
++            return Err(RequestsError::Forbidden {
++                message: "Label auto-download requires a trusted account or administrator.".into(),
++            });
++        }
++        let id = validate_mbid(label)?.to_ascii_lowercase();
++        let user = caller.user_id().to_owned();
++        let now = crate::db::to_i64(self.db().now_epoch());
++        self.db()
++            .write("follows.label_toggle", move |tx| {
++                if enabled {
++                    tx.execute(sql::WATCH_LABEL.text(), params![user, id, now])?;
++                } else {
++                    tx.execute(sql::UNWATCH_LABEL.text(), params![user, id])?;
++                }
++                Ok(())
++            })
++            .await
++            .map_err(|e| lane_error("follows.label_toggle", e))?;
++        self.label_watch(caller.user_id(), label).await
++    }
++
++    pub(crate) async fn due_label(&self, now: i64) -> Result<Option<DueLabel>, RequestsError> {
++        let due = read(self.db(), "follows.due_label", move |db| {
++            db.query_row(sql::DUE_LABEL.text(), [now], |row| {
++                Ok(DueLabel {
++                    id: row.get(0)?,
++                    label: row.get(1)?,
++                    started: row.get(2)?,
++                    checked: row.get(3)?,
++                })
++            })
++            .optional()
++        })
++        .await?;
++        let Some(watch) = due else { return Ok(None) };
++        let id = watch.id;
++        let claimed = self
++            .db()
++            .write_background("follows.label_retry", move |tx| {
++                Ok(tx.execute(
++                    sql::LABEL_RETRY.text(),
++                    params![id, now.saturating_add(3600), now],
++                )? == 1)
++            })
++            .await
++            .map_err(|e| lane_error("follows.label_retry", e))?;
++        Ok(claimed.then_some(watch))
++    }
++
++    pub(crate) async fn label_owner(&self, id: i64) -> Result<Option<Principal>, RequestsError> {
++        read(self.db(), "follows.label_owner", move |db| {
++            db.query_row(sql::LABEL_OWNER.text(), [id], |row| {
++                let role = Role::from_stored(&row.get::<_, String>(1)?);
++                let library = LibrarySetting::from_stored(row.get(2)?, row.get(3)?);
++                let user: String = row.get(0)?;
++                let name: Option<String> = row.get(4)?;
++                Ok(role
++                    .is_curator()
++                    .then(|| Principal::acting_for(user, role, library, name)))
++            })
++            .optional()
++            .map(Option::flatten)
++        })
++        .await
++    }
++
++    pub(crate) async fn label_checked(&self, id: i64, now: i64) -> Result<(), RequestsError> {
++        self.db()
++            .write_background("follows.label_checked", move |tx| {
++                tx.execute(
++                    sql::LABEL_CHECKED.text(),
++                    params![id, now.saturating_add(86400), now],
++                )?;
++                Ok(())
++            })
++            .await
++            .map_err(|e| lane_error("follows.label_checked", e))
++    }
++}
+diff --git a/server/acquire/src/follows/mod.rs b/server/acquire/src/follows/mod.rs
+index f7c26ba73f79cf7a89be33f424ffa4e5177251ab..840abfb8be54405ae85185dbabdf8b64b5455ff2 100644
+--- a/server/acquire/src/follows/mod.rs
++++ b/server/acquire/src/follows/mod.rs
+@@ -22,6 +22,7 @@
+ pub mod approvals;
+ pub mod cursors;
+ pub mod http;
++pub mod labels;
+ pub mod models;
+ pub(crate) mod sql;
+ 
+diff --git a/server/acquire/src/follows/sql.rs b/server/acquire/src/follows/sql.rs
+index 6bf926e8b1690da001b70475eed0087f18cf0165..0da8f1704611d1c236662e075b373862e2e894b5 100644
+--- a/server/acquire/src/follows/sql.rs
++++ b/server/acquire/src/follows/sql.rs
+@@ -4,6 +4,23 @@
+ use droppedneedle_kernel::db::statement::ListLen;
+ 
+ droppedneedle_kernel::sql! {
++    /// An account's own label subscription.
++    pub(crate) LABEL_WATCH = "SELECT started_at, checked_at FROM acquire_label_watches WHERE user_id = ?1 AND label_mbid = ?2";
++    /// Rechecking the box must preserve the original cutoff.
++    pub(crate) WATCH_LABEL = "INSERT INTO acquire_label_watches(user_id,label_mbid,started_at) VALUES (?1,?2,?3) ON CONFLICT(user_id,label_mbid) DO NOTHING";
++    /// Stop the watch, including work yet to be picked up.
++    pub(crate) UNWATCH_LABEL = "DELETE FROM acquire_label_watches WHERE user_id=?1 AND label_mbid=?2";
++    /// The oldest due label. One bounded catalogue per follow tick.
++    pub(crate) DUE_LABEL = "SELECT id, label_mbid, started_at, checked_at FROM acquire_label_watches \
++     WHERE next_poll_at <= ?1 ORDER BY next_poll_at, id LIMIT 1";
++    /// Recheck ownership, role and library policy after catalogue I/O.
++    pub(crate) LABEL_OWNER = "SELECT u.id, u.role, u.library_mode, u.adds_need_approval, COALESCE(u.username_display,u.username) \
++     FROM acquire_label_watches w JOIN auth_users u ON u.id=w.user_id WHERE w.id=?1";
++    /// An interrupted pass keeps its previous successful watermark.
++    pub(crate) LABEL_RETRY = "UPDATE acquire_label_watches SET next_poll_at=?2 WHERE id=?1 AND next_poll_at<=?3";
++    /// Move the watermark only when every page succeeded.
++    pub(crate) LABEL_CHECKED = "UPDATE acquire_label_watches SET next_poll_at=?2, checked_at=?3 WHERE id=?1";
++
+     // Follows.
+ 
+     /// Which of several artists one user follows.
 diff --git a/server/acquire/src/imports/spotify_albums/mod.rs b/server/acquire/src/imports/spotify_albums/mod.rs
 index 20045a09c4fe0f911d83f3a06e7d770ff6d2fe63..327d90e01837f56d20913d48d3f92ebd98b67ff5 100644
 --- a/server/acquire/src/imports/spotify_albums/mod.rs
@@ -2167,6 +2941,35 @@ index 83fc1fb99f275e6f85741fe987281709a4eb9c2a..9e97960f04e2ae3b70cf8913f9be8f3a
                          failed = true;
                          None
                      });
+diff --git a/server/acquire/src/requests/service/mod.rs b/server/acquire/src/requests/service/mod.rs
+index 709d97ee056488a4f206f349989f4b8e82d2d3a1..b224e7ada041c429afaa16dfe4eac4a7d48717f4 100644
+--- a/server/acquire/src/requests/service/mod.rs
++++ b/server/acquire/src/requests/service/mod.rs
+@@ -220,6 +220,11 @@ fn stored_dispatch(
+ 
+ impl RequestsService {
+     /// Now, as whole unix seconds.
++    /// A standing label watch never revives a cancelled or completed ask.
++    pub(crate) async fn label_already_requested(&self, group: &str) -> Result<bool, RequestsError> {
++        Ok(self.store.get(RequestKind::Album, group).await?.is_some())
++    }
++
+     fn now_epoch(&self) -> u64 {
+         self.library.now_epoch()
+     }
+diff --git a/server/acquire/src/search.rs b/server/acquire/src/search.rs
+index 4c7413d4080202a63a7ae4b8a621db8ded9022ea..aa7fd5df2c6615894fe51dc7bc5c9db716ca3e88 100644
+--- a/server/acquire/src/search.rs
++++ b/server/acquire/src/search.rs
+@@ -25,7 +25,7 @@ const FRESH_MEMO_MS: i64 = 10 * 60_000;
+ /// The artist's release groups and name from a 7-day cached MusicBrainz browse
+ /// overlaid with Discover's daily `fresh_feed`.
+ pub struct MusicBrainzReleasePoll {
+-    client: MusicBrainzView,
++    pub(crate) client: MusicBrainzView,
+     cache: ProviderCacheStore,
+     clock: Arc<dyn Clock>,
+     fresh_memo: Mutex<Option<(i64, Arc<FreshFeed>)>>,
 diff --git a/server/catalog/src/local/admin_library/mod.rs b/server/catalog/src/local/admin_library/mod.rs
 index 417121f4a1cbe5eeb36aa178220ad2c6fb922bc8..f47d836c4da1bcaaf77366bb1d342d435a48cb08 100644
 --- a/server/catalog/src/local/admin_library/mod.rs
@@ -3757,6 +4560,18 @@ index 21f9a871fecbd2e7c957c31e3fb68798df86fc0c..5a070a180c2c4c5deb4d3501fb721f6e
 +        assert_eq!(empty["recordLabels"], serde_json::json!([]));
 +    }
 +}
+diff --git a/server/forget-coverage.txt b/server/forget-coverage.txt
+index 0c22b638bfc9eefe4acf1f79d70644e46bb84991..1e208e6fd09675e45352c9b78e59da1bcebb5dda 100644
+--- a/server/forget-coverage.txt
++++ b/server/forget-coverage.txt
+@@ -82,6 +82,7 @@ request_history_requesters kept: who asked for each request, and from which page
+ request_history_dismissals kept: requests they cleared from their list
+ acquire_discovery_batches kept: their discovery batches, and the page each came from
+ acquire_followed_artists kept: artists they follow
++acquire_label_watches kept: labels they monitor for future releases
+ acquire_held_entries kept: their held downloads and uploads waiting for a decision
+ acquire_playlist_syncs kept: admin review attribution on playlist sync grants (grant_reviewed_by_id clears via SET NULL on account removal)
+ acquire_spotify_album_overrides kept: Spotify albums they matched by hand, reused for their own imports and syncs
 diff --git a/server/kernel/src/runtime_config/registry.rs b/server/kernel/src/runtime_config/registry.rs
 index 9a3046e924c48ceee915675d5322324a41848f3c..0a10b9cc1bd8b4806be27212bc4d9959526a47fc 100644
 --- a/server/kernel/src/runtime_config/registry.rs
@@ -3966,6 +4781,18 @@ index 0000000000000000000000000000000000000000..73f6e39f1c176310421cf39088aec222
 +        }
 +    }
 +}
+diff --git a/server/kernel/src/schema/mod.rs b/server/kernel/src/schema/mod.rs
+index 4da96f63ea49332c12aee1925ac4710575ea2a93..48df207eb15c7e8994be71fe39799fcf54754823 100644
+--- a/server/kernel/src/schema/mod.rs
++++ b/server/kernel/src/schema/mod.rs
+@@ -137,6 +137,7 @@ pub static MIGRATIONS: &[Migration<'static>] = &[
+     migration!(249, "0249_per_track_libraries.sql"),
+     migration!(250, "0250_unheld_songs.sql"),
+     migration!(251, "0251_spotify_album_overrides.sql"),
++    migration!(252, "0252_label_watches.sql"),
+ ];
+ 
+ /// The stamp of a database made by the migration chain the baseline
 diff --git a/server/library/src/edition/service.rs b/server/library/src/edition/service.rs
 index b6957faa2cb3e1b2908e7b7ed93387f4875d64f3..37e9ca3d3e4106ac7f02b444551d6d2b3ed9e879 100644
 --- a/server/library/src/edition/service.rs
@@ -4886,11 +5713,32 @@ index 59dfdc017d530450f9aa0bebc943c884139050bd..74c60ba96df2e5bdeb6ad7fab3f79646
      }
  
      let track_id = allocate_track_id(tx, item, previous.as_ref(), adopted)?;
+diff --git a/server/migrations/0252_label_watches.sql b/server/migrations/0252_label_watches.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8f6a7363aa884c0a6a51460718f5564e6a903ad
+--- /dev/null
++++ b/server/migrations/0252_label_watches.sql
+@@ -0,0 +1,15 @@
++-- Per-listener opt-in. The start of a new watch is immutable. A re-enable
++-- gets a new identity so an old in-flight poll cannot advance its cursor.
++CREATE TABLE acquire_label_watches (
++    id INTEGER PRIMARY KEY AUTOINCREMENT,
++    user_id TEXT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
++    label_mbid TEXT NOT NULL,
++    started_at INTEGER NOT NULL,
++    checked_at INTEGER,
++    next_poll_at INTEGER NOT NULL DEFAULT 0,
++    UNIQUE (user_id, label_mbid)
++) STRICT;
++
++CREATE INDEX idx_acquire_label_watches_due ON acquire_label_watches(next_poll_at, id);
++
++PRAGMA user_version = 252;
 diff --git a/server/openapi/openapi.json b/server/openapi/openapi.json
-index 502a70507946eaadec0f9e36b1161bdf49b155d1..7bb4a5cd06b6660e65a157ff737228354e856c5c 100644
+index 502a70507946eaadec0f9e36b1161bdf49b155d1..581e2c65607d2a73592ef8c7683c053c74b72091 100644
 --- a/server/openapi/openapi.json
 +++ b/server/openapi/openapi.json
-@@ -15397,6 +15397,216 @@
+@@ -15397,6 +15397,352 @@
          ]
        }
      },
@@ -5028,6 +5876,142 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7bb4a5cd06b6660e65a157ff73722835
 +        ]
 +      }
 +    },
++    "/api/v3/labels/{label_mbid}/auto-download": {
++      "get": {
++        "tags": [
++          "collections"
++        ],
++        "summary": "Read this account's future-release setting for a record label.",
++        "operationId": "label_watch_status",
++        "parameters": [
++          {
++            "name": "label_mbid",
++            "in": "path",
++            "description": "Label MBID",
++            "required": true,
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/LabelWatch"
++                }
++              }
++            }
++          },
++          "400": {
++            "description": "Invalid label ID",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            }
++          },
++          "401": {
++            "description": "Sign in required",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "session": [
++              "user"
++            ]
++          }
++        ]
++      },
++      "put": {
++        "tags": [
++          "collections"
++        ],
++        "summary": "Change this account's automatic requests for future releases on one label.",
++        "operationId": "change_label_watch",
++        "parameters": [
++          {
++            "name": "label_mbid",
++            "in": "path",
++            "description": "Label MBID",
++            "required": true,
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/AutoDownloadBody"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/LabelWatch"
++                }
++              }
++            }
++          },
++          "400": {
++            "description": "Invalid label ID",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            }
++          },
++          "401": {
++            "description": "Sign in required",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            }
++          },
++          "403": {
++            "description": "Enabling requires a trusted account",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "session": [
++              "user"
++            ]
++          }
++        ]
++      }
++    },
 +    "/api/v3/labels/{label_mbid}/releases": {
 +      "get": {
 +        "tags": [
@@ -5107,7 +6091,7 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7bb4a5cd06b6660e65a157ff73722835
      "/api/v3/library/activity": {
        "get": {
          "tags": [
-@@ -34543,6 +34753,54 @@
+@@ -34543,6 +34889,54 @@
          ]
        }
      },
@@ -5162,7 +6146,88 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7bb4a5cd06b6660e65a157ff73722835
      "/api/v3/me/library/restore": {
        "post": {
          "tags": [
-@@ -56885,6 +57143,13 @@
+@@ -49724,6 +50118,80 @@
+         ]
+       }
+     },
++    "/api/v3/settings/record-labels": {
++      "get": {
++        "tags": [
++          "settings"
++        ],
++        "summary": "Read shared record label aliases.",
++        "operationId": "get_record_label_settings",
++        "responses": {
++          "200": {
++            "description": "Record label aliases",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/RecordLabelSettings"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "session": [
++              "admin"
++            ]
++          }
++        ]
++      },
++      "put": {
++        "tags": [
++          "settings"
++        ],
++        "summary": "Save shared record label aliases without changing music files.",
++        "operationId": "put_record_label_settings",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/RecordLabelSettings"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Saved aliases",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/RecordLabelSettings"
++                }
++              }
++            }
++          },
++          "400": {
++            "description": "An alias is invalid, duplicated or cyclic",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            }
++          }
++        },
++        "security": [
++          {
++            "session": [
++              "admin"
++            ]
++          }
++        ]
++      }
++    },
+     "/api/v3/settings/retention/unheld-preview": {
+       "get": {
+         "tags": [
+@@ -56885,6 +57353,13 @@
              ],
              "description": "First label."
            },
@@ -5176,7 +6241,7 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7bb4a5cd06b6660e65a157ff73722835
            "pick_basis": {
              "type": [
                "string",
-@@ -76757,6 +77022,67 @@
+@@ -76757,6 +77232,96 @@
            "unreadable"
          ]
        },
@@ -5241,10 +6306,39 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7bb4a5cd06b6660e65a157ff73722835
 +          }
 +        }
 +      },
++      "LabelWatch": {
++        "type": "object",
++        "description": "A label auto-download setting for the current listener.",
++        "required": [
++          "enabled"
++        ],
++        "properties": {
++          "checked_at": {
++            "type": [
++              "integer",
++              "null"
++            ],
++            "format": "int64",
++            "description": "Last complete provider check in UTC seconds."
++          },
++          "enabled": {
++            "type": "boolean",
++            "description": "Whether this caller wants future releases from this label."
++          },
++          "started_at": {
++            "type": [
++              "integer",
++              "null"
++            ],
++            "format": "int64",
++            "description": "Opt-in time in UTC seconds."
++          }
++        }
++      },
        "LastFmConfiguredResponse": {
          "type": "object",
          "description": "Confirmation that credentials were stored.",
-@@ -87058,6 +87384,97 @@
+@@ -87058,6 +87623,97 @@
            }
          }
        },
@@ -5342,7 +6436,7 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7bb4a5cd06b6660e65a157ff73722835
        "Page_LaterAlbum": {
          "type": "object",
          "description": "One page of a list.",
-@@ -88010,6 +88427,64 @@
+@@ -88010,6 +88666,64 @@
            }
          }
        },
@@ -5407,7 +6501,7 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7bb4a5cd06b6660e65a157ff73722835
        "Page_ReleaseEditionView": {
          "type": "object",
          "description": "One page of a list.",
-@@ -94579,6 +95054,34 @@
+@@ -94579,6 +95293,66 @@
            "custom"
          ]
        },
@@ -5439,10 +6533,42 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7bb4a5cd06b6660e65a157ff73722835
 +          }
 +        }
 +      },
++      "RecordLabelAlias": {
++        "type": "object",
++        "description": "One approved alternative name for a record label.",
++        "required": [
++          "source",
++          "target"
++        ],
++        "properties": {
++          "source": {
++            "type": "string",
++            "description": "Name supplied by the release metadata."
++          },
++          "target": {
++            "type": "string",
++            "description": "Shared display name."
++          }
++        }
++      },
++      "RecordLabelSettings": {
++        "type": "object",
++        "description": "Record-label identities shared by native pages and connected players.",
++        "properties": {
++          "aliases": {
++            "type": "array",
++            "items": {
++              "$ref": "#/components/schemas/RecordLabelAlias"
++            },
++            "description": "Explicit identities only; a suffix such as Records is never proof.",
++            "default": []
++          }
++        }
++      },
        "RecordingPopularity": {
          "type": "object",
          "description": "One recording's ListenBrainz counts.",
-@@ -95144,6 +95647,28 @@
+@@ -95144,6 +95918,28 @@
            }
          }
        },
@@ -6396,6 +7522,18 @@ index 0a1e8a3c70d82f60846ece7a9f59fad1d186bdf2..5201adc45edeca2496ebf19190ca934e
      plain UserPreferences at "/api/v3/settings/preferences", read admin, write admin {
          get get_preferences: "Read the release-type filters."
              => "Release-type filters";
+diff --git a/server/table-owners.txt b/server/table-owners.txt
+index ea02a18cd867c83e6605b0abf02bed1880ce2a0c..bd3e9784037b3c55e7d6b0a1fe56365e26b4200d 100644
+--- a/server/table-owners.txt
++++ b/server/table-owners.txt
+@@ -213,6 +213,7 @@ acquire_edition_acquires
+ acquire_follow_cursors
+ acquire_followed_artists
+ acquire_held_entries
++acquire_label_watches
+ acquire_held_files
+ acquire_new_release_feed
+ acquire_playlist_syncs
 diff --git a/server/tests/acquire/acquire_drop_import.rs b/server/tests/acquire/acquire_drop_import.rs
 index 11a748c3a158ac65d8427b40e634d9073bf09b7c..9d0446d4af49dc5805988f8866a2339aae7c7395 100644
 --- a/server/tests/acquire/acquire_drop_import.rs
@@ -6425,6 +7563,96 @@ index 11a748c3a158ac65d8427b40e634d9073bf09b7c..9d0446d4af49dc5805988f8866a2339a
      }
  }
  
+diff --git a/server/tests/acquire/acquire_flows.rs b/server/tests/acquire/acquire_flows.rs
+index a9bf4cbde699d4ca3dd48e6ed399c32cfc112cfc..54271412179f346a5469f2ec60aadd35162a6560 100644
+--- a/server/tests/acquire/acquire_flows.rs
++++ b/server/tests/acquire/acquire_flows.rs
+@@ -1266,6 +1266,19 @@ async fn follow_rig(
+             ("rg-new", "2024-06-01", "Album", &[]),
+         ]),
+     );
++    follow_rig_with_wire(db, settings, wire).await
++}
++
++async fn follow_rig_with_wire(
++    db: &AcquireDb,
++    settings: &ConfigStore,
++    wire: Arc<ScriptedWire>,
++) -> (
++    FollowDeps,
++    Arc<RequestsService>,
++    droppedneedle_kernel::test_support::ManualClock,
++) {
++    const MB: &str = "http://musicbrainz.test/ws/2";
+     let clock = droppedneedle_kernel::test_support::ManualClock::at(NOW * 1_000);
+     let providers = droppedneedle_providers::Providers::unpaced_on(
+         wire,
+@@ -2753,3 +2766,65 @@ async fn follow_baseline_seeds_future_releases_and_retention_preserves_future_ro
+     );
+     assert_eq!(remaining, vec!["rg-future-day", "rg-future-month"]);
+ }
++
++#[tokio::test]
++async fn label_watch_filters_history_formats_and_library_before_intake() {
++    let db = AcquireDb::scratch().unwrap();
++    db.write("seed label watch", |tx| {
++        tx.execute_batch(
++            "INSERT INTO auth_users(id,display_name,role,created_at)
++                VALUES ('user-1','Admin','admin',0);
++            INSERT INTO auth_tokens (id,user_id,token_hash,issued_at,expires_at,last_seen_at)
++                VALUES ('tok-1','user-1','test-1',0,9999999999000,1700000000000);
++            INSERT INTO acquire_label_watches(user_id,label_mbid,started_at)
++                VALUES('user-1','cccccccc-1111-4111-8111-000000000001',1699833600);",
++        )?;
++        Ok(())
++    })
++    .await
++    .unwrap();
++    let clock_settings = settings(&db);
++    let wire = Arc::new(ScriptedWire::new());
++    let group = "10000000-0000-4000-8000-000000000001";
++    let owned = "10000000-0000-4000-8000-000000000002";
++    let make = |i: usize, mbid: &str, day: &str, first: &str| {
++        serde_json::json!({
++           "id":format!("60000000-0000-4000-8000-{i:012}"),
++           "title":"One title","date":day,"status":"Official",
++           "artist-credit":[{"name":"Act","artist":{"id":"aaaaaaaa-0000-4000-8000-000000000001","name":"Act"}}],
++           "release-group":{"id":mbid,"first-release-date":first,"primary-type":"Album","title":"One title"}
++        })
++    };
++    let page = serde_json::json!({"release-count":5,"releases":[
++       make(1,group,"2023-11-14","2023-11-14"),
++       make(2,group,"2023-11-14","2023-11-14"),
++       make(3,owned,"2023-11-14","2023-11-14"),
++       make(4,"10000000-0000-4000-8000-000000000003","2023-11-14","1991-04-04"),
++       make(5,"10000000-0000-4000-8000-000000000004","2030-01-14","2030-01-14")
++    ]});
++    wire.answer(
++        "http://musicbrainz.test/ws/2/release",
++        200,
++        &[("content-type", "application/json")],
++        page.to_string(),
++    );
++    let (deps, _, _) = follow_rig_with_wire(&db, &clock_settings, wire).await;
++    deps.library.add(&[owned]);
++    let result = follow_tick(NOW, &deps).await;
++    assert_eq!(result.errors, 0);
++    let status = deps
++        .follows
++        .label_watch("user-1", "cccccccc-1111-4111-8111-000000000001")
++        .await
++        .unwrap();
++    assert!(status.checked_at.is_some(), "catalogue check must complete");
++    let rows = tasks(&db).await;
++    assert_eq!(
++        rows.len(),
++        1,
++        "one group, no catalogue, reissue or owned album"
++    );
++    assert_eq!(rows[0].release_group_mbid, group);
++    assert_eq!(follow_tick(NOW + 600, &deps).await.errors, 0);
++    assert_eq!(tasks(&db).await.len(), 1);
++}
 diff --git a/server/tests/acquire/acquire_landing.rs b/server/tests/acquire/acquire_landing.rs
 index fcc19466942b70bbe3000b485ffb586fb799168b..153d9d2dc1c99d56dc63f7193e11fc8c0394eb4e 100644
 --- a/server/tests/acquire/acquire_landing.rs
@@ -7029,10 +8257,19 @@ index 6bc4e545c50814397c383880e54c015338ee6dc0..c575c41edefd576593bc0e89dd0928ba
      assert_eq!(
          rig.count(&format!(
 diff --git a/server/tests/server/auth_ownership.rs b/server/tests/server/auth_ownership.rs
-index fda4896dcf4952db3579bc7638c47f977044742e..562a2e267301e4b16dedd5f2d8a880d391079995 100644
+index fda4896dcf4952db3579bc7638c47f977044742e..f9fa55b3e3a7cae731e6016284221c4c1710cdd9 100644
 --- a/server/tests/server/auth_ownership.rs
 +++ b/server/tests/server/auth_ownership.rs
-@@ -957,6 +957,10 @@ const BODY_ID_OPERATIONS: &[(&str, &str)] = &[
+@@ -909,6 +909,8 @@ const CALLER_KEYED_OPERATIONS: &[(&str, &str)] = &[
+     ("PUT", "/api/v3/ratings/{kind}/{item_id}"),
+     ("PUT", "/api/v3/artists/{artist_mbid}/follow"),
+     ("PUT", "/api/v3/artists/{artist_mbid}/auto-download"),
++    ("GET", "/api/v3/labels/{label_mbid}/auto-download"),
++    ("PUT", "/api/v3/labels/{label_mbid}/auto-download"),
+     ("GET", "/api/v3/remotes/{source}/connection"),
+     ("PUT", "/api/v3/remotes/{source}/connection"),
+     ("DELETE", "/api/v3/remotes/{source}/connection"),
+@@ -957,6 +959,10 @@ const BODY_ID_OPERATIONS: &[(&str, &str)] = &[
  const EXEMPT_READS: &[(&str, &str)] = &[
      ("/api/v3/albums/", "shared catalog albums"),
      ("/api/v3/artists/", "shared catalog artists"),
@@ -7043,7 +8280,7 @@ index fda4896dcf4952db3579bc7638c47f977044742e..562a2e267301e4b16dedd5f2d8a880d3
      ("/api/v3/covers/", "shared cover art"),
      (
          "/api/v3/download/local/",
-@@ -2398,8 +2402,20 @@ async fn caller_keyed_state_stays_with_its_caller() {
+@@ -2398,8 +2404,20 @@ async fn caller_keyed_state_stays_with_its_caller() {
      ];
      expected.sort();
      assert_eq!(holders, expected, "A's Remove leaves B's row alone");
@@ -7066,3 +8303,76 @@ index fda4896dcf4952db3579bc7638c47f977044742e..562a2e267301e4b16dedd5f2d8a880d3
      for (kind, id, list) in [
          ("artist", "own-artist", "artists"),
          ("album", "own-album", "albums"),
+@@ -2483,6 +2501,24 @@ async fn caller_keyed_state_stays_with_its_caller() {
+         "B's write took A's mark: {body}"
+     );
+ 
++    let watch = "/api/v3/labels/00000000-0000-0000-0006-000000000001/auto-download";
++    let (status, body) = call(&app, &ada, "GET", watch, None).await;
++    ok(status, &body, "label default");
++    assert_eq!(body["enabled"], false);
++    let enabled = Some(json!({"enabled":true}));
++    let (status, _) = call(&app, &ada, "PUT", watch, enabled.clone()).await;
++    assert_eq!(status, StatusCode::FORBIDDEN);
++    let watcher = trusted(&app, &admin, "label-owner").await;
++    let (status, body) = call(&app, &watcher, "PUT", watch, enabled.clone()).await;
++    ok(status, &body, "admin enables label");
++    assert_eq!(body["enabled"], true);
++    let (_, again) = call(&app, &watcher, "PUT", watch, enabled).await;
++    assert_eq!(again, body, "repeated enable must preserve the baseline");
++    let (_, other) = call(&app, &bob, "GET", watch, None).await;
++    assert_eq!(other["enabled"], false);
++    let (_, off) = call(&app, &watcher, "PUT", watch, Some(json!({"enabled":false}))).await;
++    assert_eq!(off["enabled"], false);
++
+     // Follows and auto-download.
+     let artist = "00000000-0000-0000-0006-000000000001";
+     let follow = format!("/api/v3/artists/{artist}/follow");
+diff --git a/server/tests/server/persist_schema/upgrades.rs b/server/tests/server/persist_schema/upgrades.rs
+index 432ad83cca18ce0ac5cfee85e7fffca653f7e861..2fee9d62d84baa105fe23d5b03be8074b1a1b9fd 100644
+--- a/server/tests/server/persist_schema/upgrades.rs
++++ b/server/tests/server/persist_schema/upgrades.rs
+@@ -324,6 +324,7 @@ fn forward_walk_upgrades() {
+                 249 => per_track_libraries_upgrade_keeps_everyones_songs(step),
+                 250 => unheld_songs_upgrade_creates_table_indexes_and_trigger(step),
+                 251 => spotify_album_overrides_upgrade_keeps_source_songs_and_indexes(step),
++                252 => new_label_watches_are_opt_in(step),
+                 other => panic!(
+                     "migration {other} ({}) has no upgrade verification in forward_walk_upgrades",
+                     migration.name
+@@ -2643,6 +2644,10 @@ const SHIPPED: &[(&str, &str)] = &[
+         "0251_spotify_album_overrides.sql",
+         "0aba0ad9db7c3373a0750423942e0da201b8dea3699ba97f4f9e1fc6a39915a1",
+     ),
++    (
++        "0252_label_watches.sql",
++        "a8f1489b94d50bacb9794de76e15f2d721b949924700202b19f5fcd21c822cc3",
++    ),
+ ];
+ 
+ /// The files in `server/migrations/`, by name.
+@@ -12748,3 +12753,24 @@ fn spotify_album_overrides_upgrade_keeps_source_songs_and_indexes(step: UpgradeS
+     connection.execute_batch("ANALYZE;").unwrap();
+     assert_plans(&connection, "with sqlite_stat1");
+ }
++
++fn new_label_watches_are_opt_in(step: UpgradeStep<'_>) {
++    let db = step.pre_clone();
++    db.execute_batch("INSERT INTO auth_users(id,display_name,created_at) VALUES ('w','Watcher',1)")
++        .unwrap();
++    let db = step.apply_and_match_schema(db);
++    let count = || {
++        db.query_row("SELECT count(*) FROM acquire_label_watches", [], |row| {
++            row.get::<_, i64>(0)
++        })
++        .unwrap()
++    };
++    assert_eq!(count(), 0);
++    let insert =
++        "INSERT INTO acquire_label_watches(user_id,label_mbid,started_at) VALUES ('w','label',1)";
++    db.execute_batch(insert).unwrap();
++    assert!(db.execute_batch(insert).is_err());
++    db.execute_batch("DELETE FROM auth_users WHERE id='w'")
++        .unwrap();
++    assert_eq!(count(), 0);
++}

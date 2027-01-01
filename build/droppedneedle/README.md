@@ -7,6 +7,11 @@ at revision 955b9d64a and the extensions from 3.5.0-labels.3.
 Search for a record label and select its name to see its catalogue across artists.
 Label pages keep catalogue credits for each release. Library badges match an album
 across formats by release group or exact release ID.
+Administrators and trusted listeners can enable daily checks for new
+release groups on each label. The first release date must be after the day
+of opt-in. The server follows normal request and approval rules and keeps
+each caller's switch in schema 252. The upgrade creates no subscriptions.
+
 Display aliases apply at read time. Add all to library previews separate counts
 for local albums and missing album requests. It combines formats across catalogue
 pages and uses the existing approval and request limits on confirmation.
@@ -30,8 +35,8 @@ and checks its health. A parallel Linux job tests label browsing, aliases,
 player metadata, genres, WAV naming, locked artist credits and MusicBrainz
 outage fallback.
 
-The package targets ARM64. The server reports `v3.6.1+needle.labels.4` and
-the corresponding image and Umbrel version use `3.6.1-labels.4`.
+The package targets ARM64. The server reports `v3.6.1+needle.labels.5` and
+the corresponding image and Umbrel version use `3.6.1-labels.5`.
 
 ## Upgrade from 3.5.0
 
