@@ -1,5 +1,11 @@
 name: Build DroppedNeedle 3.6.1
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      reuse_run:
+        description: Optional run ID with an ARM64 binary from the same package source
+        type: string
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -7,6 +13,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     permissions:
+      actions: read
       contents: read
       packages: write
     steps:
@@ -17,7 +24,31 @@ jobs:
           git -C /tmp/dn fetch --depth 1 https://github.com/DroppedNeedle/DroppedNeedle.git 1d3887a05be07643ef4e0c3214bb56c95a3a0542
           git -C /tmp/dn checkout --detach FETCH_HEAD
           git -C /tmp/dn apply "$GITHUB_WORKSPACE/build/droppedneedle/droppedneedle-3.6.1-labels.patch"
+      - name: Validate rehearsal source
+        if: inputs.reuse_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.reuse_run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)"
+          git fetch origin "$sha" --depth=1
+          git diff --exit-code "$sha" HEAD -- build/droppedneedle/
+      - uses: actions/download-artifact@v4
+        if: inputs.reuse_run != ''
+        with:
+          name: rehearsal-arm64
+          run-id: ${{ inputs.reuse_run }}
+          github-token: ${{ github.token }}
+          path: build/droppedneedle
+      - name: Export contract from rehearsed server
+        if: inputs.reuse_run != ''
+        working-directory: build/droppedneedle
+        run: |
+          chmod 755 droppedneedle
+          ./droppedneedle --print-openapi > openapi.json
       - uses: actions/cache@v4
+        if: inputs.reuse_run == ''
         with:
           path: |
             /tmp/dn/server/target/local
@@ -25,6 +56,7 @@ jobs:
           key: dn361-bookworm-arm64-${{ hashFiles('build/droppedneedle/*3.6.1*.patch') }}
           restore-keys: dn361-bookworm-arm64-
       - name: Compile on Debian Bookworm and export contract
+        if: inputs.reuse_run == ''
         working-directory: /tmp/dn
         run: |
           docker run --rm -v /tmp/dn:/src -w /src -e CARGO_HOME=/src/cargo             rust:1.100.0-bookworm bash -ec '
@@ -48,8 +80,7 @@ jobs:
         run: |
           npm install -g --no-audit --no-fund "$(node -p "require('./package.json').packageManager")"
           pnpm install --frozen-lockfile
-          cp "$GITHUB_WORKSPACE/build/droppedneedle/openapi.json" ../openapi.json
-          pnpm exec openapi-typescript ../openapi.json -o src/lib/api/v3/openapi.d.ts
+          pnpm exec openapi-typescript "$GITHUB_WORKSPACE/build/droppedneedle/openapi.json" -o src/lib/api/v3/openapi.d.ts
           pnpm check
           pnpm run build --sourcemap hidden
           node scripts/notices.mjs build "$GITHUB_WORKSPACE/build/droppedneedle/NOTICES-web-ui.txt"
