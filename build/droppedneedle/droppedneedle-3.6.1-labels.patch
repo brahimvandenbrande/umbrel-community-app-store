@@ -133,7 +133,7 @@ index 56f1c890a3c40e79ddb5ed16837772b653e2ac2d..0d6ced42f73875ca825fecc37beeaaf7
  This page covers which source you start on, using BrainzMash, contributing a mirror to the BrainzMash pool, and setting up your own mirror. Where the details come from is at the end.
  
 diff --git a/frontend/src/lib/api/v3/openapi.d.ts b/frontend/src/lib/api/v3/openapi.d.ts
-index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..624897428b60484aa1c99d8c5422505972c4ee1d 100644
+index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..6c30cba8770265407ca5e710913a17f815ae2866 100644
 --- a/frontend/src/lib/api/v3/openapi.d.ts
 +++ b/frontend/src/lib/api/v3/openapi.d.ts
 @@ -4447,6 +4447,57 @@ export interface paths {
@@ -257,8 +257,8 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..624897428b60484aa1c99d8c54225059
           */
          KeptWhy: "changed" | "not_in_bin" | "not_plain_file" | "unreadable";
 +        /**
-+         * @description One edition in the label's catalogue. Library matches use its release ID,
-+         *     never another edition of the same group issued by a different label.
++         * @description One catalogue entry. Library status covers all editions of the album,
++         *     while the catalogue number and credits belong to the listed release.
 +         */
 +        LabelRelease: {
 +            artist_name: string;
@@ -688,7 +688,7 @@ index 5f25ecc9cf5d4ba6e60e51defd68d6aa5195b140..2e22b06e4e3c03e5aa5675ca69a07c31
  	library_scan_filesystem_watcher: settingsPath('scanning'),
 diff --git a/frontend/src/lib/features/labels/components/LabelPage.svelte b/frontend/src/lib/features/labels/components/LabelPage.svelte
 new file mode 100644
-index 0000000000000000000000000000000000000000..7e9ef36cb6e33c74b95ba59c7ce98be126cfd10b
+index 0000000000000000000000000000000000000000..d8999e7c4e1129eaa57e2581681d0ba738ab4e78
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/components/LabelPage.svelte
 @@ -0,0 +1,210 @@
@@ -792,9 +792,9 @@ index 0000000000000000000000000000000000000000..7e9ef36cb6e33c74b95ba59c7ce98be1
 +			title={recordLabel.name}
 +			eyebrow="Record label"
 +			fitTitle
-+			count={total == null ? null : `${total} release editions`}
++			count={total == null ? null : `${total} releases`}
 +			subtitle={[recordLabel.country, recordLabel.disambiguation].filter(Boolean).join(' · ')}
-+			lede="Add editions already on this server to your library. “Not on server” means no local album matched that exact edition."
++			lede="Library status includes every format. Add albums already available on this server."
 +			backHref={withBasePath('/search')}
 +			backLabel="Back to search"
 +		>
@@ -819,7 +819,7 @@ index 0000000000000000000000000000000000000000..7e9ef36cb6e33c74b95ba59c7ce98be1
 +<div class="space-y-5 px-4 pb-10 sm:px-6 lg:px-8">
 +	{#if preparing}
 +		<div role="status" class="flex flex-wrap items-center gap-3 font-mono text-sm">
-+			Loading catalogue: {progress.seen}{progress.total == null ? '' : ` of ${progress.total}`} editions
++			Loading catalogue: {progress.seen}{progress.total == null ? '' : ` of ${progress.total}`} releases
 +			<Button variant="ghost" onclick={cancelPreparation}>Cancel</Button>
 +		</div>
 +	{/if}
@@ -860,7 +860,7 @@ index 0000000000000000000000000000000000000000..7e9ef36cb6e33c74b95ba59c7ce98be1
 +							</p>
 +						</div>
 +						{#if release.place === 'not_held'}<span class="font-mono text-xs text-muted">
-+								Not on server
++								No library match
 +							</span>{:else}<PlaceMark place={release.place} />{/if}
 +					</li>
 +				{/each}
@@ -904,10 +904,10 @@ index 0000000000000000000000000000000000000000..7e9ef36cb6e33c74b95ba59c7ce98be1
 +/>
 diff --git a/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts b/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b7e95c123fc97f8c9e9a6a952ec87917e2309211
+index 0000000000000000000000000000000000000000..336bc3d94e6f44ff6f6c54b20484cfe1656d1bf3
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/components/LabelPage.svelte.spec.ts
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,172 @@
 +import { page } from 'vitest/browser';
 +import '../../../../app.css';
 +import { beforeEach, expect, it, vi } from 'vitest';
@@ -958,7 +958,7 @@ index 0000000000000000000000000000000000000000..b7e95c123fc97f8c9e9a6a952ec87917
 +	await expect.element(page.getByText('GB · UK imprint')).toBeVisible();
 +});
 +
-+it('keeps the focused add button below the edition count on wide and narrow screens', async () => {
++it('keeps the focused add button below the release count on wide and narrow screens', async () => {
 +	const initial = [window.innerWidth, window.innerHeight] as const;
 +	fakeApi({
 +		'GET /api/v3/labels/{label_mbid}': { ...label, name: 'Central Processing Unit' },
@@ -970,7 +970,7 @@ index 0000000000000000000000000000000000000000..b7e95c123fc97f8c9e9a6a952ec87917
 +	});
 +	try {
 +		await renderWithQuery(LabelPage, { id });
-+		const count = page.getByText('232 release editions');
++		const count = page.getByText('232 releases');
 +		const button = page.getByRole('button', { name: 'Add all available to library' });
 +		await expect.element(count).toBeVisible();
 +		await expect.element(button).toBeEnabled();
@@ -999,22 +999,26 @@ index 0000000000000000000000000000000000000000..b7e95c123fc97f8c9e9a6a952ec87917
 +							release('Second EP', 'local-b', 'on_server'),
 +							release('Other pressing', 'local-a', 'on_server')
 +						],
-+						total: 5,
++						total: 6,
 +						next_cursor: null
 +					}
 +				: {
 +						items: [
 +							release('First EP', 'local-a', 'on_server'),
 +							release('Owned EP', 'local-owned', 'yours'),
++							release('Owned EP on vinyl', 'local-owned', 'yours'),
 +							release('Missing EP', null, 'not_held')
 +						],
-+						total: 5,
++						total: 6,
 +						next_cursor: 'next'
 +					},
 +		'POST /api/v3/me/library/albums/held': { added: 2, waiting: 0 }
 +	});
 +	await renderWithQuery(LabelPage, { id });
 +	await expect.element(page.getByRole('heading', { name: label.name, exact: true })).toBeVisible();
++	await expect.element(page.getByText('In library', { exact: true }).nth(1)).toBeVisible();
++	await expect.element(page.getByText('No library match', { exact: true })).toBeVisible();
++	await expect.element(page.getByText('Not on server')).not.toBeInTheDocument();
 +	await page.getByRole('button', { name: 'Add all available to library' }).click();
 +	await expect.element(page.getByText(/2 albums can be added from the server/)).toBeVisible();
 +	await expect
@@ -1143,7 +1147,7 @@ index 0000000000000000000000000000000000000000..67071b93d4adeac9b9beddbae4c8cce8
 +</section>
 diff --git a/frontend/src/lib/features/labels/queries/LabelMutations.svelte.ts b/frontend/src/lib/features/labels/queries/LabelMutations.svelte.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0ab7dd1ed10786ec2bca2446f2e981d7901522b4
+index 0000000000000000000000000000000000000000..c4c702a37cb10f3b9d37edde838a922e63ce2cbd
 --- /dev/null
 +++ b/frontend/src/lib/features/labels/queries/LabelMutations.svelte.ts
 @@ -0,0 +1,37 @@
@@ -1153,7 +1157,7 @@ index 0000000000000000000000000000000000000000..0ab7dd1ed10786ec2bca2446f2e981d7
 +import { toastStore } from '$lib/stores/toast';
 +import { applyEffects, createAppMutation, libraryPlacesChanged } from '$lib/queries/effects';
 +
-+/** Add exact local holdings only; missing songs never create acquisition requests. */
++/** Add matched local albums only. This never requests missing music. */
 +export const createAddLabelAlbumsMutation = () =>
 +	createAppMutation(() => ({
 +		mutationFn: async (vars: { albumIds: string[]; userId: string; labelId: string }) => {
@@ -2730,10 +2734,10 @@ index 4e340398f69170f1fc5ceb7d1e3361c41dee1966..f5a05d69bc2fdcf9406f215938dc457d
      /// The audio track count ([`audio_track_count`]) of each of
 diff --git a/server/catalog/src/metadata/labels.rs b/server/catalog/src/metadata/labels.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..02e1f61bcd2093e7435e21d656460d27c0bc1e64
+index 0000000000000000000000000000000000000000..0c4e21f71e66e03c71581d2b7edec8d4223653ac
 --- /dev/null
 +++ b/server/catalog/src/metadata/labels.rs
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,365 @@
 +//! Label search and exact-edition catalogues. Provider pages are cached per
 +//! source, label, offset and size (7d catalogue, 1h search; 1h misses), with
 +//! singleflight. One cold search costs one MB read; browsing N editions costs
@@ -2810,8 +2814,8 @@ index 0000000000000000000000000000000000000000..02e1f61bcd2093e7435e21d656460d27
 +        .collect()
 +}
 +
-+/// One edition in the label's catalogue. Library matches use its release ID,
-+/// never another edition of the same group issued by a different label.
++/// One catalogue entry. Library status covers all editions of the album,
++/// while the catalogue number and credits belong to the listed release.
 +#[derive(Debug, Clone, Serialize, ToSchema)]
 +pub struct LabelRelease {
 +    pub release_mbid: String,
@@ -2982,7 +2986,14 @@ index 0000000000000000000000000000000000000000..02e1f61bcd2093e7435e21d656460d27
 +        let ids: Vec<String> = page
 +            .releases
 +            .iter()
-+            .map(|r| r.id.to_ascii_lowercase())
++            .flat_map(|release| {
++                std::iter::once(release.id.to_ascii_lowercase()).chain(
++                    release
++                        .release_group
++                        .as_ref()
++                        .map(|group| group.id.to_ascii_lowercase()),
++                )
++            })
 +            .collect();
 +        let marks = self
 +            .local()
@@ -2993,7 +3004,14 @@ index 0000000000000000000000000000000000000000..02e1f61bcd2093e7435e21d656460d27
 +            .releases
 +            .into_iter()
 +            .map(|release| {
-+                let held = marks.get(&release.id.to_ascii_lowercase());
++                // The album page resolves a release group, too. Prefer the
++                // caller's best copy, breaking equal places by the exact ID.
++                let exact = marks.get(&release.id.to_ascii_lowercase());
++                let album = release
++                    .release_group
++                    .as_ref()
++                    .and_then(|group| marks.get(&group.id.to_ascii_lowercase()));
++                let held = exact.into_iter().chain(album).min_by_key(|copy| copy.place);
 +                LabelRelease {
 +                    labels: release_labels(&release)
 +                        .into_iter()
@@ -4711,7 +4729,7 @@ index 59dfdc017d530450f9aa0bebc943c884139050bd..74c60ba96df2e5bdeb6ad7fab3f79646
  
      let track_id = allocate_track_id(tx, item, previous.as_ref(), adopted)?;
 diff --git a/server/openapi/openapi.json b/server/openapi/openapi.json
-index 502a70507946eaadec0f9e36b1161bdf49b155d1..7383cbffea71bd26d6824df361c543ce66dff4a1 100644
+index 502a70507946eaadec0f9e36b1161bdf49b155d1..7bb4a5cd06b6660e65a157ff737228354e856c5c 100644
 --- a/server/openapi/openapi.json
 +++ b/server/openapi/openapi.json
 @@ -15397,6 +15397,216 @@
@@ -5006,7 +5024,7 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7383cbffea71bd26d6824df361c543ce
        },
 +      "LabelRelease": {
 +        "type": "object",
-+        "description": "One edition in the label's catalogue. Library matches use its release ID,\nnever another edition of the same group issued by a different label.",
++        "description": "One catalogue entry. Library status covers all editions of the album,\nwhile the catalogue number and credits belong to the listed release.",
 +        "required": [
 +          "release_mbid",
 +          "title",
@@ -5085,7 +5103,7 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7383cbffea71bd26d6824df361c543ce
 +            "type": "array",
 +            "items": {
 +              "type": "object",
-+              "description": "One edition in the label's catalogue. Library matches use its release ID,\nnever another edition of the same group issued by a different label.",
++              "description": "One catalogue entry. Library status covers all editions of the album,\nwhile the catalogue number and credits belong to the listed release.",
 +              "required": [
 +                "release_mbid",
 +                "title",
@@ -6281,24 +6299,32 @@ index fcc19466942b70bbe3000b485ffb586fb799168b..153d9d2dc1c99d56dc63f7193e11fc8c
                      Ok(found)
                  }
 diff --git a/server/tests/catalog/reads_catalog.rs b/server/tests/catalog/reads_catalog.rs
-index d601391cdd54453aa34a1f878860757cf421616d..549650f23b21545265e0b13b65ce2cf209cd0d6f 100644
+index d601391cdd54453aa34a1f878860757cf421616d..a054c4d4ceb1276ca9e70150a628b4232d7d4a08 100644
 --- a/server/tests/catalog/reads_catalog.rs
 +++ b/server/tests/catalog/reads_catalog.rs
-@@ -569,6 +569,117 @@ fn titles(items: &Value) -> Vec<&str> {
+@@ -569,6 +569,140 @@ fn titles(items: &Value) -> Vec<&str> {
          .collect()
  }
  
 +// Label names are display only. Catalogue pages keep exact release identities,
-+// co-labels and opaque pagination; only the held edition can be bulk-added.
++// co-labels and opaque pagination; holdings follow the album across editions.
 +#[tokio::test]
-+async fn labels_keep_identity_pages_cache_and_exact_holdings() {
++async fn labels_keep_identity_pages_cache_and_album_holdings() {
 +    const LABEL: &str = "11111111-1111-4111-8111-111111111111";
 +    let mut listing: Value =
 +        serde_json::from_str(include_str!("../fixtures/catalog/mb_label_releases.json")).unwrap();
 +    listing["releases"][0]["id"] = json!(RELEASE_CD);
 +    let mut second = listing.clone();
++    // With no group on the first edition the exact ID is sufficient.
++    listing["releases"][0]["release-group"] = Value::Null;
++    listing["release-count"] = json!(3);
++    second["release-count"] = json!(3);
 +    second["release-offset"] = json!(1);
 +    second["releases"][0]["id"] = json!("44444444-4444-4444-8444-444444444444");
++    let mut third = second.clone();
++    third["release-offset"] = json!(2);
++    third["releases"][0]["id"] = json!(DUMMY_RELEASE);
++    third["releases"][0]["release-group"]["id"] = json!(DUMMY_GROUP);
 +    let fixtures = Fixtures::start_with(vec![
 +        Route {
 +            path: "/mb/ws/2/label".to_owned(),
@@ -6324,6 +6350,12 @@ index d601391cdd54453aa34a1f878860757cf421616d..549650f23b21545265e0b13b65ce2cf2
 +            status: 200,
 +            body: second.to_string(),
 +        },
++        Route {
++            path: "/mb/ws/2/release".to_owned(),
++            param: Some(("offset", "2")),
++            status: 200,
++            body: third.to_string(),
++        },
 +    ])
 +    .await;
 +    let (app, _auth) = app(&fixtures).await;
@@ -6342,7 +6374,7 @@ index d601391cdd54453aa34a1f878860757cf421616d..549650f23b21545265e0b13b65ce2cf2
 +    assert_eq!(identity["id"], LABEL);
 +    let uri = format!("/api/v3/labels/{LABEL}/releases?limit=1");
 +    let page = get(&app, &uri).await;
-+    assert_eq!(page["total"], 2);
++    assert_eq!(page["total"], 3);
 +    assert_eq!(page["items"][0]["local_album_id"], "album-okc");
 +    assert_eq!(page["items"][0]["place"], "yours");
 +    assert_eq!(page["items"][0]["labels"].as_array().unwrap().len(), 2);
@@ -6354,12 +6386,21 @@ index d601391cdd54453aa34a1f878860757cf421616d..549650f23b21545265e0b13b65ce2cf2
 +        &format!("{uri}&cursor={}", page["next_cursor"].as_str().unwrap()),
 +    )
 +    .await;
-+    assert_eq!(next["next_cursor"], Value::Null);
++    assert_eq!(next["items"][0]["release_group_mbid"], OK_COMPUTER);
++    assert_ne!(next["items"][0]["release_mbid"], RELEASE_CD);
++    assert_eq!(next["items"][0]["place"], "yours");
++    assert_eq!(next["items"][0]["local_album_id"], "album-okc");
++    let other = get(
++        &app,
++        &format!("{uri}&cursor={}", next["next_cursor"].as_str().unwrap()),
++    )
++    .await;
++    assert_eq!(other["next_cursor"], Value::Null);
 +    assert_eq!(
-+        next["items"][0]["place"], "not_held",
-+        "another edition in the same group is not held"
++        other["items"][0]["place"], "not_held",
++        "same title, different album"
 +    );
-+    assert_eq!(next["items"][0]["local_album_id"], Value::Null);
++    assert_eq!(other["items"][0]["local_album_id"], Value::Null);
 +    for uri in [
 +        "/api/v3/labels?q=Example",
 +        "/api/v3/labels/11111111-1111-4111-8111-111111111111/releases",
@@ -6402,7 +6443,7 @@ index d601391cdd54453aa34a1f878860757cf421616d..549650f23b21545265e0b13b65ce2cf2
  #[tokio::test]
  async fn artist_header_reads_musicbrainz_once_and_flags_the_library() {
      let fixtures = Fixtures::start().await;
-@@ -1243,6 +1354,12 @@ async fn album_page_shows_the_owned_edition_and_where_to_buy() {
+@@ -1243,6 +1377,12 @@ async fn album_page_shows_the_owned_edition_and_where_to_buy() {
      assert_eq!(tracks["tracks"][0]["length"], 284_000);
      assert_eq!(tracks["total_length"], 667_000);
      assert_eq!(tracks["label"], "Parlophone");

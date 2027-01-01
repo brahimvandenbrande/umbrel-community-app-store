@@ -5,7 +5,8 @@ The [patch](droppedneedle-3.6.1-labels.patch) applies to the upstream
 pinned in [release.json](release.json). It includes [record label discovery](https://github.com/DroppedNeedle/DroppedNeedle/pull/1268)
 at revision 955b9d64a and the extensions from 3.5.0-labels.3.
 Search for a record label and select its name to see its catalogue across artists.
-Label pages use MusicBrainz IDs, and library badges match the exact edition.
+Label pages keep catalogue credits for each release. Library badges match an album
+across formats by release group or exact release ID.
 Display aliases apply at read time.
 
 OpenSubsonic albums expose `recordLabels: [{"name": "Label"}]` from the exact

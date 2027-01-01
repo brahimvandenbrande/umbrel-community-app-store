@@ -146,7 +146,7 @@ jobs:
             set -- ${spec% *} ${spec#* }
             cargo test --manifest-path server/Cargo.toml --locked -p droppedneedle-"$1" --lib "$2"
           done
-          cargo test --manifest-path server/Cargo.toml --locked -p droppedneedle --test compat --test library --test catalog -- record_label_aliases_are_shared_live_and_reversible genre_browsing_is_canonical_counted_and_filterable_without_retagging rescan_files_recovers_slashed_id3v23_artists_and_links_them labels_keep_identity_pages_cache_and_exact_holdings a_page_at_a_position_is_where_the_walk_puts_it letter_indexes_match_a_walk_of_the_list
+          cargo test --manifest-path server/Cargo.toml --locked -p droppedneedle --test compat --test library --test catalog -- record_label_aliases_are_shared_live_and_reversible genre_browsing_is_canonical_counted_and_filterable_without_retagging rescan_files_recovers_slashed_id3v23_artists_and_links_them labels_keep_identity_pages_cache_and_album_holdings a_page_at_a_position_is_where_the_walk_puts_it letter_indexes_match_a_walk_of_the_list
   release:
     needs: [arm, regression]
     runs-on: ubuntu-24.04
