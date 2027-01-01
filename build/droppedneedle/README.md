@@ -1,14 +1,16 @@
-# DroppedNeedle with record labels
+# DroppedNeedle 3.6.1 with record labels
 
-This image overlays our patched server on the exact upstream image in
-`release.json`. The patch retains DroppedNeedle's AGPL-3.0-or-later licence.
-Upstream source: https://github.com/DroppedNeedle/DroppedNeedle/tree/v3.5.0.
-The corresponding patch and build instructions are public in this directory.
+The [patch](droppedneedle-3.6.1-labels.patch) applies to the upstream
+[3.6.1 release](https://github.com/DroppedNeedle/DroppedNeedle/tree/v3.6.1)
+pinned in [release.json](release.json). It includes [record label discovery](https://github.com/DroppedNeedle/DroppedNeedle/pull/1268)
+at revision 955b9d64a and the extensions from 3.5.0-labels.3.
+Search for a record label and select its name to see its catalogue across artists.
+Label pages use MusicBrainz IDs, and library badges match the exact edition.
+Display aliases apply at read time.
 
 OpenSubsonic albums expose `recordLabels: [{"name": "Label"}]` from the exact
 selected release's stored MusicBrainz snapshot. Multiple labels remain separate.
-Missing labels produce an empty array. The patch does not change the database,
-fetch metadata while browsing, write tags, or infer labels from folders.
+Missing labels produce an empty array. This compatibility code uses local metadata and preserves the original tags.
 
 This build retains the WAV organization fix: naming reads the profile's planned
 metadata before unsupported tag writes are removed. WAV files keep their tags
@@ -16,26 +18,26 @@ and receive filenames from their matched artist, album and track number. The
 build checks two distinct WAV tracks against their FLAC counterparts and
 verifies that WAV tag writes remain empty.
 
-The manual **Publish DroppedNeedle labels image** workflow builds on native
-an ARM64 runner with Rust 1.100.0 on Debian Bookworm. Server
-integration test harnesses use opt-level 0 and reuse the complete build cache. The
-packaged production server uses the optimized local profile. It checks that
-the patch applies, runs the label extraction and serialization tests and the
-upstream version comparison tests, and builds the server. The ARM64 image
-must pass its startup health check before publication. This package targets
-ARM64 Umbrel devices only; AMD64 images are not built.
+The manual **Publish DroppedNeedle labels image** workflow fetches the
+pinned source, applies the patch and builds on a native ARM64 runner.
+It generates the API contract from that binary, checks the frontend
+against it and builds the UI. The Dockerfile overlays the server and UI
+on the digest-pinned upstream runtime. The workflow boots a clean instance
+and checks its health. A parallel Linux job tests label browsing, aliases,
+player metadata, genres, WAV naming, locked artist credits and MusicBrainz
+outage fallback.
 
-`COMMIT_TAG` uses `v3.5.0+needle.labels.3`: build metadata identifies our patch
-without marking 3.5.0 as a prerelease. Upstream's version checker ignores build
-metadata, so it still reports a future upstream release correctly. Docker tags
-cannot contain `+`; the registry tag and Umbrel package use `3.5.0-labels.3`.
+The package targets ARM64. The server reports `v3.6.1+needle.labels.1` and
+the corresponding image and Umbrel version use `3.6.1-labels.1`.
 
-## Upgrade from 3.4.0
+## Upgrade from 3.5.0
 
-Upstream 3.5.0 runs migrations 0203 through 0237. Back up the database through
-the app and retain its matching config before updating. Rollback to 3.4.0
-requires restoring that backup. Canonical genre counts and filters retain the
-new per-user library visibility rules. Existing label aliases are preserved.
+Upstream applies 14 migrations from schema 237 to 251. Rehearse on an
+isolated copy of the database with its matching config. Check the migrated
+database's integrity, indexed tracks, grouping locks, artist credits, playlists
+and aliases. Wait for library write jobs and repairs to finish. Back up
+the library database, config including the encryption key and package
+before installing. A downgrade requires restoring these together.
 
 ## Updating
 
@@ -59,10 +61,11 @@ new per-user library visibility rules. Existing label aliases are preserved.
 7. Check label browsing, album details and playback after updating. A rollback
    across upstream database changes may require restoring the matching backup.
 
-For a local native build, use the Dockerfile with `UPSTREAM_IMAGE`,
-`UPSTREAM_COMMIT`, `PATCH` and `COMMIT_TAG` build arguments from `release.json`,
-and `VCS_REF` set to the app-store source commit. The image retains upstream's
-entrypoint, web UI, health check, and persistent-data locations.
+For a local ARM64 build, follow the workflow to stage the patched binary,
+generated contracts, frontend build and notices alongside the Dockerfile.
+Pass `UPSTREAM_IMAGE`, `COMMIT_TAG` and `VCS_REF` from the pinned release
+and store revision. The image retains upstream's entrypoint, health check
+and persistent data paths.
 
 ## Shared record label aliases
 

@@ -133,7 +133,7 @@ index 56f1c890a3c40e79ddb5ed16837772b653e2ac2d..0d6ced42f73875ca825fecc37beeaaf7
  This page covers which source you start on, using BrainzMash, contributing a mirror to the BrainzMash pool, and setting up your own mirror. Where the details come from is at the end.
  
 diff --git a/frontend/src/lib/api/v3/openapi.d.ts b/frontend/src/lib/api/v3/openapi.d.ts
-index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..4133ffd5c49483ac57a89b177fbfa03a47af4522 100644
+index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..624897428b60484aa1c99d8c5422505972c4ee1d 100644
 --- a/frontend/src/lib/api/v3/openapi.d.ts
 +++ b/frontend/src/lib/api/v3/openapi.d.ts
 @@ -4447,6 +4447,57 @@ export interface paths {
@@ -218,7 +218,32 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..4133ffd5c49483ac57a89b177fbfa03a
      "/api/v3/me/library/restore": {
          parameters: {
              query?: never;
-@@ -15248,6 +15316,8 @@ export interface components {
+@@ -12908,6 +12976,24 @@ export interface paths {
+         patch?: never;
+         trace?: never;
+     };
++    "/api/v3/settings/record-labels": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        /** Read shared record label aliases. */
++        get: operations["get_record_label_settings"];
++        /** Save shared record label aliases without changing music files. */
++        put: operations["put_record_label_settings"];
++        post?: never;
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
+     "/api/v3/settings/retention/unheld-preview": {
+         parameters: {
+             query?: never;
+@@ -15248,6 +15334,8 @@ export interface components {
              country?: string | null;
              /** @description First label. */
              label?: string | null;
@@ -227,7 +252,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..4133ffd5c49483ac57a89b177fbfa03a
              /**
               * @description Why that edition: `chosen` (by a person), `owned` (the best fit for
               *     the library's files), `file_count` or `preferred` (the edition
-@@ -24116,6 +24186,22 @@ export interface components {
+@@ -24116,6 +24204,22 @@ export interface components {
           * @enum {string}
           */
          KeptWhy: "changed" | "not_in_bin" | "not_plain_file" | "unreadable";
@@ -250,7 +275,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..4133ffd5c49483ac57a89b177fbfa03a
          /** @description Confirmation that credentials were stored. */
          LastFmConfiguredResponse: {
              /** @description Always true when this response is returned. */
-@@ -28778,6 +28864,28 @@ export interface components {
+@@ -28778,6 +28882,28 @@ export interface components {
              total: number | null;
          };
          /** @description One page of a list. */
@@ -279,7 +304,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..4133ffd5c49483ac57a89b177fbfa03a
          Page_LaterAlbum: {
              items: {
                  /**
-@@ -29100,6 +29208,22 @@ export interface components {
+@@ -29100,6 +29226,22 @@ export interface components {
              total: number | null;
          };
          /** @description One page of a list. */
@@ -302,7 +327,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..4133ffd5c49483ac57a89b177fbfa03a
          Page_ReleaseEditionView: {
              items: {
                  artist_name: string;
-@@ -32161,6 +32285,13 @@ export interface components {
+@@ -32161,6 +32303,28 @@ export interface components {
           * @enum {string}
           */
          RecipeQuality: "below_192" | "192_255" | "256_319" | "320_plus" | "cd" | "24_48" | "24_96" | "24_192" | "hi_res" | "custom";
@@ -313,10 +338,25 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..4133ffd5c49483ac57a89b177fbfa03a
 +            id: string;
 +            name: string;
 +        };
++        /** @description One approved alternative name for a record label. */
++        RecordLabelAlias: {
++            /** @description Name supplied by the release metadata. */
++            source: string;
++            /** @description Shared display name. */
++            target: string;
++        };
++        /** @description Record-label identities shared by native pages and connected players. */
++        RecordLabelSettings: {
++            /**
++             * @description Explicit identities only; a suffix such as Records is never proof.
++             * @default []
++             */
++            aliases: components["schemas"]["RecordLabelAlias"][];
++        };
          /** @description One recording's ListenBrainz counts. */
          RecordingPopularity: {
              /**
-@@ -32426,6 +32557,12 @@ export interface components {
+@@ -32426,6 +32590,12 @@ export interface components {
               */
              year?: number | null;
          };
@@ -329,7 +369,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..4133ffd5c49483ac57a89b177fbfa03a
          ReleaseMediumDraft: {
              format: components["schemas"]["ReleaseTextField"];
              /** Format: int64 */
-@@ -51329,6 +51466,128 @@ export interface operations {
+@@ -51329,6 +51499,128 @@ export interface operations {
              };
          };
      };
@@ -458,7 +498,7 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..4133ffd5c49483ac57a89b177fbfa03a
      library_activity: {
          parameters: {
              query?: never;
-@@ -64460,6 +64719,38 @@ export interface operations {
+@@ -64460,6 +64752,38 @@ export interface operations {
              };
          };
      };
@@ -497,6 +537,66 @@ index dca65d8dc5f84d3320d0d1ac6e91e9066af3ba0b..4133ffd5c49483ac57a89b177fbfa03a
      restore_to_library_handler: {
          parameters: {
              query?: never;
+@@ -74641,6 +74965,59 @@ export interface operations {
+             };
+         };
+     };
++    get_record_label_settings: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            /** @description Record label aliases */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["RecordLabelSettings"];
++                };
++            };
++        };
++    };
++    put_record_label_settings: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody: {
++            content: {
++                "application/json": components["schemas"]["RecordLabelSettings"];
++            };
++        };
++        responses: {
++            /** @description Saved aliases */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["RecordLabelSettings"];
++                };
++            };
++            /** @description An alias is invalid, duplicated or cyclic */
++            400: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["ErrorEnvelope"];
++                };
++            };
++        };
++    };
+     preview_unheld_songs: {
+         parameters: {
+             query?: {
 diff --git a/frontend/src/lib/features/album/components/AlbumHeader.svelte b/frontend/src/lib/features/album/components/AlbumHeader.svelte
 index 07971bf9b4967c8530a429c4a92ef99b81d69472..6e3b48d6c3314519d815dd0a94b5ecdd37987b6c 100644
 --- a/frontend/src/lib/features/album/components/AlbumHeader.svelte
