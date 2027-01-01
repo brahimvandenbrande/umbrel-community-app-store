@@ -142,7 +142,7 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           set -e
-          for spec in 'kernel record_label' 'library wav_naming' 'library genre_browsing' 'providers fallback' 'compat record_label' 'catalog genre_browsing'; do
+          for spec in 'kernel record_label' 'library wav_naming' 'library genre_browsing' 'providers fallback' 'library recall_tiers_and_large_group_filter' 'compat record_label' 'catalog genre_browsing'; do
             set -- ${spec% *} ${spec#* }
             cargo test --manifest-path server/Cargo.toml --locked -p droppedneedle-"$1" --lib "$2"
           done

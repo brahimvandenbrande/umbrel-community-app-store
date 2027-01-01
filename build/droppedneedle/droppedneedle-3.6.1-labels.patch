@@ -3512,6 +3512,491 @@ index 0000000000000000000000000000000000000000..73f6e39f1c176310421cf39088aec222
 +        }
 +    }
 +}
+diff --git a/server/library/src/identify/providers/mod.rs b/server/library/src/identify/providers/mod.rs
+index 21b5375026a88cf6692749df5d8f7c5f8bc50749..0a2cf808861edb46394271e0232b3fab1a59acc0 100644
+--- a/server/library/src/identify/providers/mod.rs
++++ b/server/library/src/identify/providers/mod.rs
+@@ -264,6 +264,28 @@ struct Recall<'a, R, F> {
+     refused: Mutex<HashSet<String>>,
+ }
+ 
++/// Per album, keep the uncertainty of a mirror miss across the search
++/// tiers. Only positive evidence can finish recall during an outage.
++#[derive(Default)]
++struct CandidateSearch {
++    incomplete: bool,
++}
++
++impl CandidateSearch {
++    fn hits(
++        &mut self,
++        result: Result<Vec<ReleaseHit>, SourceError>,
++    ) -> Result<Vec<ReleaseHit>, SourceError> {
++        match result {
++            Err(SourceError::MirrorMiss) => {
++                self.incomplete = true;
++                Ok(Vec::new())
++            }
++            other => other,
++        }
++    }
++}
++
+ impl<R: ReleaseSource, F: FingerprintSource> Recall<'_, R, F> {
+     async fn recall(
+         &self,
+@@ -318,7 +340,10 @@ impl<R: ReleaseSource, F: FingerprintSource> Recall<'_, R, F> {
+             listed.clone_from(&named);
+         }
+ 
+-        let hits = self.search(facts, local.tracks.len()).await?;
++        let mut candidates = CandidateSearch::default();
++        let hits = self
++            .search(facts, local.tracks.len(), &mut candidates)
++            .await?;
+         for hit in pick_hits(&hits, local.tracks.len(), &releases, true) {
+             if let Some(release) = self.release(&hit.id, Some(&hit.release_group_id)).await? {
+                 push_new(&mut releases, release);
+@@ -363,10 +388,11 @@ impl<R: ReleaseSource, F: FingerprintSource> Recall<'_, R, F> {
+         if !strong_match {
+             let (raw_barcode, raw_catno) = raw_barcode_and_catno(facts);
+             if raw_barcode.is_some() || raw_catno.is_some() {
+-                let id_hits = self
+-                    .releases
+-                    .search_by_identifiers(raw_barcode.as_deref(), raw_catno.as_deref())
+-                    .await?;
++                let id_hits = candidates.hits(
++                    self.releases
++                        .search_by_identifiers(raw_barcode.as_deref(), raw_catno.as_deref())
++                        .await,
++                )?;
+                 let before = releases.len();
+                 for hit in pick_hits(&id_hits, local.tracks.len(), &releases, false) {
+                     if let Some(release) =
+@@ -442,6 +468,16 @@ impl<R: ReleaseSource, F: FingerprintSource> Recall<'_, R, F> {
+             }
+             fingerprint_support = heard.recordings;
+         }
++        if candidates.incomplete
++            && fingerprint_support.is_empty()
++            && !scored.iter().any(|matched| {
++                matched.conflicts.is_empty()
++                    && matched.names_agree
++                    && matched.library_distance() <= STRONG
++            })
++        {
++            return Err(SourceError::MirrorMiss.into());
++        }
+         if releases.is_empty() && self.refused_any() {
+             tracing::info!(
+                 album = self.album,
+@@ -588,6 +624,7 @@ impl<R: ReleaseSource, F: FingerprintSource> Recall<'_, R, F> {
+         &self,
+         facts: &LocalAlbumFacts,
+         track_count: usize,
++        candidates: &mut CandidateSearch,
+     ) -> Result<Vec<ReleaseHit>, SourceError> {
+         let SearchArtist {
+             artist,
+@@ -603,22 +640,21 @@ impl<R: ReleaseSource, F: FingerprintSource> Recall<'_, R, F> {
+         };
+         let title = facts.title.trim();
+         if !title.is_empty() {
+-            let hits = self.releases.search_album(query(title, false)).await?;
++            let hits = candidates.hits(self.releases.search_album(query(title, false)).await)?;
+             if !hits.is_empty() {
+                 return Ok(hits);
+             }
+             let stripped = strip_edition_words(title);
+             if fold(&stripped) != fold(title) {
+-                let hits = self.releases.search_album(query(&stripped, false)).await?;
++                let hits =
++                    candidates.hits(self.releases.search_album(query(&stripped, false)).await)?;
+                 if !hits.is_empty() {
+                     return Ok(hits);
+                 }
+             }
+             let loose = strip_edition_words(without_trailing_bracket(title));
+-            let near: Vec<ReleaseHit> = self
+-                .releases
+-                .search_album(query(&loose, true))
+-                .await?
++            let near: Vec<ReleaseHit> = candidates
++                .hits(self.releases.search_album(query(&loose, true)).await)?
+                 .into_iter()
+                 .filter(|hit| {
+                     let found = strip_edition_words(&hit.title);
+@@ -632,10 +668,12 @@ impl<R: ReleaseSource, F: FingerprintSource> Recall<'_, R, F> {
+             }
+             // Tier 3.5: forgiving fuzzy search when Tiers 1-3 found nothing.
+             let fuzzy_title = if loose.is_empty() { title } else { &loose };
+-            let fuzzy_hits: Vec<ReleaseHit> = self
+-                .releases
+-                .search_album_forgiving(query(fuzzy_title, false))
+-                .await?
++            let fuzzy_hits: Vec<ReleaseHit> = candidates
++                .hits(
++                    self.releases
++                        .search_album_forgiving(query(fuzzy_title, false))
++                        .await,
++                )?
+                 .into_iter()
+                 .filter(|hit| {
+                     let found = strip_edition_words(&hit.title);
+@@ -654,9 +692,9 @@ impl<R: ReleaseSource, F: FingerprintSource> Recall<'_, R, F> {
+         // Tier 4: probe up to two non-generic tracks (first track in disc/track
+         // order, then the longest distinct remaining track). Probe the second
+         // track only if the first returns 0 hits or more than 20 noisy hits.
+-        let candidates = pick_distinctive_tracks(&facts.tracks, per_track);
++        let probes = pick_distinctive_tracks(&facts.tracks, per_track);
+         let mut first_hits: Option<Vec<ReleaseHit>> = None;
+-        for (recording, track) in candidates {
++        for (recording, track) in probes {
+             let track_artist = if per_track {
+                 let own = before_featuring(track.artist_name.trim());
+                 if is_placeholder(own) || is_various(own) {
+@@ -666,10 +704,11 @@ impl<R: ReleaseSource, F: FingerprintSource> Recall<'_, R, F> {
+             } else {
+                 artist
+             };
+-            let hits = self
+-                .releases
+-                .search_recording(&recording, track_artist)
+-                .await?;
++            let hits = candidates.hits(
++                self.releases
++                    .search_recording(&recording, track_artist)
++                    .await,
++            )?;
+             match first_hits {
+                 None => {
+                     if !hits.is_empty() && hits.len() <= 20 {
+@@ -941,7 +980,7 @@ impl<R: ReleaseSource, F: FingerprintSource> IdentifyProviders for LiveProviders
+             let source = self.at(&facts.local_album_id, priority);
+             let result = match source.recall(&facts, named_group.as_deref()).await {
+                 Ok(outcome) => return outcome,
+-                Err(Stopped::Provider(SourceError(error))) => {
++                Err(Stopped::Provider(error)) => {
+                     tracing::info!(album = facts.local_album_id, %error, "identify recall deferred");
+                     deferred()
+                 }
+@@ -976,7 +1015,7 @@ impl<R: ReleaseSource, F: FingerprintSource> IdentifyProviders for LiveProviders
+             let source = self.at(&facts.local_album_id, priority);
+             let result = match source.recall_exact(&facts, &release_mbid).await {
+                 Ok(result) => result,
+-                Err(SourceError(error)) => {
++                Err(error) => {
+                     tracing::info!(album = facts.local_album_id, %error, "exact release recall deferred");
+                     deferred()
+                 }
+diff --git a/server/library/src/identify/providers/tests.rs b/server/library/src/identify/providers/tests.rs
+index 65d90f5e9e7bb007ad89c56ccd45ee59dc1fdc7a..ed376886473d84fe84379590574799937255a11a 100644
+--- a/server/library/src/identify/providers/tests.rs
++++ b/server/library/src/identify/providers/tests.rs
+@@ -204,6 +204,9 @@ async fn recall_tiers_and_large_group_filter_orchestrate_correctly() {
+             _query: AlbumQuery<'a>,
+         ) -> futures_util::future::BoxFuture<'a, Result<Vec<ReleaseHit>, SourceError>> {
+             self.album_calls.fetch_add(1, Ordering::SeqCst);
++            if self.mode == "tier35" {
++                return Box::pin(async { Err(SourceError::MirrorMiss) });
++            }
+             Box::pin(async { Ok(Vec::new()) })
+         }
+ 
+@@ -430,7 +433,12 @@ async fn recall_tiers_and_large_group_filter_orchestrate_correctly() {
+         ],
+         ..LocalAlbumFacts::default()
+     };
+-    let fuzzy_hits = recall_fuzzy.search(&facts, 3).await.expect("fuzzy search");
++    let mut candidates = CandidateSearch::default();
++    let fuzzy_hits = recall_fuzzy
++        .search(&facts, 3, &mut candidates)
++        .await
++        .expect("fuzzy search");
++    assert!(candidates.incomplete);
+     assert_eq!(fuzzy_src.forgiving_calls.load(Ordering::SeqCst), 1);
+     assert_eq!(fuzzy_src.recording_calls.load(Ordering::SeqCst), 0);
+     assert_eq!(fuzzy_hits[0].id, "rel-fuzzy");
+@@ -452,7 +460,10 @@ async fn recall_tiers_and_large_group_filter_orchestrate_correctly() {
+         priority: RequestPriority::BackgroundSync,
+         refused: Mutex::new(HashSet::new()),
+     };
+-    let t4_hits = recall_t4.search(&facts, 3).await.expect("tier4 search");
++    let t4_hits = recall_t4
++        .search(&facts, 3, &mut CandidateSearch::default())
++        .await
++        .expect("tier4 search");
+     assert_eq!(tier4_src.recording_calls.load(Ordering::SeqCst), 2);
+     assert_eq!(t4_hits[0].id, "shared-rel", "intersection ranks first");
+ }
+diff --git a/server/library/src/identify/service/ranking.rs b/server/library/src/identify/service/ranking.rs
+index d619d7730ff89cd319e4a50895b5f2e948ba683c..f4470057cff63e08bb01e34838c262237706dd02 100644
+--- a/server/library/src/identify/service/ranking.rs
++++ b/server/library/src/identify/service/ranking.rs
+@@ -97,7 +97,7 @@ impl IdentifyService {
+                     drop(hold);
+                     tracing::debug!(
+                         artist_mbid = mbid,
+-                        error = unanswered.error.0,
++                        error = %unanswered.error,
+                         "MusicBrainz could not answer about an artist id; lookups wait"
+                     );
+                     break;
+@@ -167,7 +167,7 @@ impl IdentifyService {
+                     lock(&self.document_hold).hold(unanswered.retry_after_secs);
+                     tracing::debug!(
+                         release_mbid = mbid,
+-                        error = unanswered.error.0,
++                        error = %unanswered.error,
+                         "MusicBrainz could not answer about a release; document lookups wait"
+                     );
+                     break;
+diff --git a/server/library/src/identify/sources/mod.rs b/server/library/src/identify/sources/mod.rs
+index 72f63ca4718aecae3415cd6f0617d3b194c7c23c..46de0ce23206820d2f4d42bd5cfe74ff6876af2f 100644
+--- a/server/library/src/identify/sources/mod.rs
++++ b/server/library/src/identify/sources/mod.rs
+@@ -35,8 +35,15 @@ use droppedneedle_providers::musicbrainz::{
+ };
+ 
+ /// The provider could not answer; the job waits and retries.
+-#[derive(Debug, Clone, PartialEq, Eq)]
+-pub struct SourceError(pub String);
++#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
++pub enum SourceError {
++    /// A failed provider call or unreadable response.
++    #[error("{0}")]
++    Failure(String),
++    /// An empty outage mirror page can advance recall but cannot prove absence.
++    #[error("MusicBrainz unavailable and BrainzMash has no candidates")]
++    MirrorMiss,
++}
+ 
+ /// What MusicBrainz says about one artist id.
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+@@ -66,7 +73,7 @@ impl Unanswered {
+     /// A source that has no way to look artists up.
+     pub fn cannot_tell() -> Self {
+         Self {
+-            error: SourceError("this source cannot tell".to_owned()),
++            error: SourceError::Failure("this source cannot tell".to_owned()),
+             retry_after_secs: None,
+         }
+     }
+diff --git a/server/library/src/identify/sources/musicbrainz.rs b/server/library/src/identify/sources/musicbrainz.rs
+index 65b7275267d1c969dba0a2daff36b70e19d82a3a..fe8d19f90d6f383c7f33b0d519c7d8d9ba563242 100644
+--- a/server/library/src/identify/sources/musicbrainz.rs
++++ b/server/library/src/identify/sources/musicbrainz.rs
+@@ -44,7 +44,7 @@ impl ReleaseSource for MusicBrainzView {
+             let page = self
+                 .search_releases(title, artist, SEARCH_LIMIT, Criticality::IdentityCritical)
+                 .await
+-                .map_err(|error| SourceError(error.to_string()))?;
++                .map_err(|error| SourceError::Failure(error.to_string()))?;
+             Ok(release_hits(page.items))
+         })
+     }
+@@ -59,9 +59,10 @@ impl ReleaseSource for MusicBrainzView {
+                 return Ok(Vec::new());
+             };
+             let page = self
+-                .search_releases_query(&lucene, SEARCH_LIMIT, Criticality::IdentityCritical)
++                .release_candidates(&lucene, SEARCH_LIMIT)
+                 .await
+-                .map_err(|error| SourceError(error.to_string()))?;
++                .map_err(|error| SourceError::Failure(error.to_string()))?
++                .ok_or(SourceError::MirrorMiss)?;
+             Ok(release_hits(page.items))
+         })
+     }
+@@ -82,9 +83,10 @@ impl ReleaseSource for MusicBrainzView {
+                 build_release_match_query(query.title, query.artist, tracks, various)
+             };
+             let page = self
+-                .search_releases_query(&lucene, SEARCH_LIMIT, Criticality::IdentityCritical)
++                .release_candidates(&lucene, SEARCH_LIMIT)
+                 .await
+-                .map_err(|error| SourceError(error.to_string()))?;
++                .map_err(|error| SourceError::Failure(error.to_string()))?
++                .ok_or(SourceError::MirrorMiss)?;
+             Ok(release_hits(page.items))
+         })
+     }
+@@ -97,13 +99,11 @@ impl ReleaseSource for MusicBrainzView {
+             let Some(lucene) = build_forgiving_release_query(query) else {
+                 return Ok(Vec::new());
+             };
+-            match self
+-                .search_releases_query(&lucene, SEARCH_LIMIT, Criticality::IdentityCritical)
+-                .await
+-            {
+-                Ok(page) => Ok(release_hits(page.items)),
++            match self.release_candidates(&lucene, SEARCH_LIMIT).await {
++                Ok(Some(page)) => Ok(release_hits(page.items)),
++                Ok(None) => Err(SourceError::MirrorMiss),
+                 Err(ProviderError::BadRequest { status: 400, .. }) => Ok(Vec::new()),
+-                Err(error) => Err(SourceError(error.to_string())),
++                Err(error) => Err(SourceError::Failure(error.to_string())),
+             }
+         })
+     }
+@@ -127,7 +127,7 @@ impl ReleaseSource for MusicBrainzView {
+                     .filter_map(edition_from_hit)
+                     .collect()),
+                 Err(ProviderError::BadRequest { status: 400, .. }) => Ok(Vec::new()),
+-                Err(error) => Err(SourceError(error.to_string())),
++                Err(error) => Err(SourceError::Failure(error.to_string())),
+             }
+         })
+     }
+@@ -140,9 +140,10 @@ impl ReleaseSource for MusicBrainzView {
+         Box::pin(async move {
+             let query = build_recording_query(title, artist);
+             let page = self
+-                .search_recordings_query(&query, RECORDING_LIMIT, Criticality::IdentityCritical)
++                .recording_candidates(&query, RECORDING_LIMIT)
+                 .await
+-                .map_err(|error| SourceError(error.to_string()))?;
++                .map_err(|error| SourceError::Failure(error.to_string()))?
++                .ok_or(SourceError::MirrorMiss)?;
+             Ok(recording_release_hits(page.items))
+         })
+     }
+@@ -152,7 +153,7 @@ impl ReleaseSource for MusicBrainzView {
+             fetch_release(self, mbid)
+                 .await
+                 .map_err(|failure| match failure {
+-                    ReleaseFailure::Provider(error) => SourceError(error.to_string()),
++                    ReleaseFailure::Provider(error) => SourceError::Failure(error.to_string()),
+                     ReleaseFailure::Wire(error) => error,
+                 })
+         })
+@@ -171,7 +172,7 @@ impl ReleaseSource for MusicBrainzView {
+             match fetch_release(self, mbid).await {
+                 Ok(Some(release)) => Ok(ReleaseAnswer::Found(Box::new(release))),
+                 Ok(None) => Ok(ReleaseAnswer::Missing),
+-                Err(ReleaseFailure::Wire(error)) => Ok(ReleaseAnswer::Refused(error.0)),
++                Err(ReleaseFailure::Wire(error)) => Ok(ReleaseAnswer::Refused(error.to_string())),
+                 Err(ReleaseFailure::Provider(
+                     error @ (ProviderError::BadRequest { status: 400, .. }
+                     | ProviderError::Redirect { .. }
+@@ -189,7 +190,7 @@ impl ReleaseSource for MusicBrainzView {
+                         _ => None,
+                     };
+                     Err(Unanswered {
+-                        error: SourceError(error.to_string()),
++                        error: SourceError::Failure(error.to_string()),
+                         retry_after_secs,
+                     })
+                 }
+@@ -205,7 +206,7 @@ impl ReleaseSource for MusicBrainzView {
+             self.resolve_recording_mbid(mbid, Criticality::IdentityCritical)
+                 .await
+                 .map(|found| found.map(|id| id.to_ascii_lowercase()))
+-                .map_err(|error| SourceError(error.to_string()))
++                .map_err(|error| SourceError::Failure(error.to_string()))
+         })
+     }
+ 
+@@ -236,7 +237,9 @@ impl ReleaseSource for MusicBrainzView {
+             .await;
+             match listed {
+                 Ok((editions, _)) => Ok(Some(editions)),
+-                Err(error) if unanswered_group_error(&error) => Err(SourceError(error.to_string())),
++                Err(error) if unanswered_group_error(&error) => {
++                    Err(SourceError::Failure(error.to_string()))
++                }
+                 Err(error) => {
+                     tracing::info!(
+                         release_group = group,
+@@ -265,7 +268,9 @@ impl ReleaseSource for MusicBrainzView {
+                 Ok(found) => Ok(found
+                     .map(|lookup| lookup.entity.id.trim().to_ascii_lowercase())
+                     .filter(|id| is_valid_mbid(id))),
+-                Err(error) if unanswered_group_error(&error) => Err(SourceError(error.to_string())),
++                Err(error) if unanswered_group_error(&error) => {
++                    Err(SourceError::Failure(error.to_string()))
++                }
+                 Err(error) => {
+                     tracing::info!(
+                         release_group = asked,
+@@ -289,7 +294,7 @@ impl ReleaseSource for MusicBrainzView {
+         Box::pin(async move {
+             let asked = mbid.trim().to_ascii_lowercase();
+             let unanswered = |error: ProviderError, retry_after_secs| Unanswered {
+-                error: SourceError(error.to_string()),
++                error: SourceError::Failure(error.to_string()),
+                 retry_after_secs,
+             };
+             match self
+@@ -366,7 +371,7 @@ impl ReleaseSource for MusicBrainzView {
+                     .await
+                 }
+             }
+-            .map_err(|error| SourceError(error.to_string()))?;
++            .map_err(|error| SourceError::Failure(error.to_string()))?;
+             Ok(EditionPage {
+                 total: page.count,
+                 offset: page.offset,
+@@ -677,7 +682,7 @@ impl ReleaseSource for CachedMusicBrainz {
+             match self.release_answer(mbid).await {
+                 Ok(ReleaseAnswer::Found(release)) => Ok(Some(*release)),
+                 Ok(ReleaseAnswer::Missing) => Ok(None),
+-                Ok(ReleaseAnswer::Refused(reason)) => Err(SourceError(reason)),
++                Ok(ReleaseAnswer::Refused(reason)) => Err(SourceError::Failure(reason)),
+                 Err(unanswered) => Err(unanswered.error),
+             }
+         })
+@@ -823,7 +828,9 @@ impl ReleaseSource for CachedMusicBrainz {
+                     .value
+                     .map(|lookup| lookup.entity.id.trim().to_ascii_lowercase())
+                     .filter(|id| is_valid_mbid(id))),
+-                Err(error) if unanswered_group_error(&error) => Err(SourceError(error.to_string())),
++                Err(error) if unanswered_group_error(&error) => {
++                    Err(SourceError::Failure(error.to_string()))
++                }
+                 Err(error) => {
+                     tracing::info!(
+                         release_group = asked,
+@@ -916,7 +923,7 @@ impl ReleaseSource for CachedMusicBrainz {
+                         let old_ids = release_old_ids(&asked, &lookup.entity.id, &lookup.redirects);
+                         match release_from_wire(lookup.entity, old_ids) {
+                             Ok(release) => Ok(ReleaseAnswer::Found(Box::new(release))),
+-                            Err(error) => Ok(ReleaseAnswer::Refused(error.0)),
++                            Err(error) => Ok(ReleaseAnswer::Refused(error.to_string())),
+                         }
+                     }
+                 },
+@@ -943,7 +950,7 @@ fn unanswered_from_provider(error: ProviderError) -> Unanswered {
+         _ => None,
+     };
+     Unanswered {
+-        error: SourceError(error.to_string()),
++        error: SourceError::Failure(error.to_string()),
+         retry_after_secs,
+     }
+ }
+diff --git a/server/library/src/identify/sources/wire.rs b/server/library/src/identify/sources/wire.rs
+index 3f8d11e381835e337e157c81b8cef9cb91a22686..7c3439a8aceaf742cff808dec2f9b6237978113d 100644
+--- a/server/library/src/identify/sources/wire.rs
++++ b/server/library/src/identify/sources/wire.rs
+@@ -99,7 +99,7 @@ pub fn edition_from_hit(hit: ReleaseSearchHit) -> Option<Edition> {
+ /// provider contract for this include set.
+ pub fn release_from_wire(wire: MbRelease, old_ids: Vec<String>) -> Result<Release, SourceError> {
+     let group = wire.release_group.ok_or_else(|| {
+-        SourceError(format!(
++        SourceError::Failure(format!(
+             "release {} arrived without its release group",
+             wire.id
+         ))
+@@ -119,7 +119,7 @@ pub fn release_from_wire(wire: MbRelease, old_ids: Vec<String>) -> Result<Releas
+         });
+         for (track_index, track) in medium.tracks.iter().enumerate() {
+             let recording = track.recording.as_ref().ok_or_else(|| {
+-                SourceError(format!("track {} arrived without its recording", track.id))
++                SourceError::Failure(format!("track {} arrived without its recording", track.id))
+             })?;
+             absolute += 1;
+             tracks.push(ReleaseTrack {
 diff --git a/server/library/src/management/genre.rs b/server/library/src/management/genre.rs
 index 07372bf2cc0c19626114801616e0f73532bdfb4f..d684991c009c1302d689fd78394259d032b91acf 100644
 --- a/server/library/src/management/genre.rs
@@ -4520,7 +5005,7 @@ index 502a70507946eaadec0f9e36b1161bdf49b155d1..7383cbffea71bd26d6824df361c543ce
          "type": "object",
          "required": [
 diff --git a/server/providers/src/musicbrainz/client.rs b/server/providers/src/musicbrainz/client.rs
-index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e5219218a07 100644
+index 5fb1e405df0e48fa353b12e58aa5a644431f338d..5e422829ae0c0138aac217c53ed668ad706ddcf8 100644
 --- a/server/providers/src/musicbrainz/client.rs
 +++ b/server/providers/src/musicbrainz/client.rs
 @@ -9,6 +9,8 @@
@@ -4568,7 +5053,66 @@ index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e52
  }
  
  impl MusicBrainzView {
-@@ -860,17 +874,67 @@ impl MusicBrainzView {
+@@ -784,6 +798,58 @@ impl MusicBrainzView {
+         Ok(out)
+     }
+ 
++    /// Candidate searches can try the next tier on a provisional mirror miss.
++    /// None is never cacheable and cannot establish that an album is absent.
++    pub async fn release_candidates(
++        &self,
++        query: &str,
++        limit: u32,
++    ) -> Result<Option<SearchPage<ReleaseSearchHit>>, ProviderError> {
++        self.candidate_page("release", query, limit, "releases")
++            .await
++    }
++
++    /// Recording counterpart of [`Self::release_candidates`].
++    pub async fn recording_candidates(
++        &self,
++        query: &str,
++        limit: u32,
++    ) -> Result<Option<SearchPage<RecordingSearchHit>>, ProviderError> {
++        self.candidate_page("recording", query, limit, "recordings")
++            .await
++    }
++
++    async fn candidate_page<E: DeserializeOwned>(
++        &self,
++        entity: &str,
++        query: &str,
++        limit: u32,
++        key: &str,
++    ) -> Result<Option<SearchPage<E>>, ProviderError> {
++        let params = vec![
++            ("query".to_owned(), query.to_owned()),
++            ("limit".to_owned(), limit.min(MAX_PAGE_LIMIT).to_string()),
++        ];
++        match self
++            .read(
++                vec![entity.to_owned()],
++                params,
++                Criticality::IdentityCritical,
++                true,
++            )
++            .await?
++        {
++            WireOutcome::Found(reply) => decode_search_page(reply.bytes(), key).map(Some),
++            WireOutcome::Missing => Ok(Some(SearchPage {
++                count: 0,
++                offset: 0,
++                items: Vec::new(),
++            })),
++            WireOutcome::Degraded => Ok(None),
++            WireOutcome::Redirect { status, .. } => Err(refused(status)),
++        }
++    }
++
+     /// One entity search with bucket isolation: provider death on a
+     /// non-critical search records a degradation and yields an empty page
+     /// (v2 grouped search returns `[]` plus a failed bucket).
+@@ -860,17 +926,97 @@ impl MusicBrainzView {
          Err(refused(last_status))
      }
  
@@ -4581,10 +5125,33 @@ index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e52
          segments: Vec<String>,
 -        mut params: Vec<(String, String)>,
 +        params: Vec<(String, String)>,
++        criticality: Criticality,
++    ) -> Result<WireOutcome, ProviderError> {
++        self.read(segments, params, criticality, false).await
++    }
++
++    /// An empty mirror search can advance candidate recall only. Direct
++    /// lookups and ordinary pages retain the original retriable error.
++    async fn read(
++        &self,
++        segments: Vec<String>,
++        params: Vec<(String, String)>,
          criticality: Criticality,
++        candidate_search: bool,
      ) -> Result<WireOutcome, ProviderError> {
          let source = self.source();
-+        let mut result = self.get_from(&source, &segments, params.clone()).await;
++        let rest = self.client.official.limiter().cooling_for();
++        let mut result = if self.allow_brainzmash_fallback
++            && matches!(&source, MbSource::Official { .. })
++            && !rest.is_zero()
++        {
++            Err(ProviderError::RateLimited {
++                provider: SOURCE,
++                retry_after: Some(rest),
++            })
++        } else {
++            self.get_from(&source, &segments, params.clone()).await
++        };
 +        if self.allow_brainzmash_fallback
 +            && matches!(&source, MbSource::Official { .. })
 +            && matches!(&result, Err(error) if error.is_retriable())
@@ -4594,6 +5161,10 @@ index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e52
 +                base_url: self.client.brainzmash_root.clone(),
 +                binding_valid: true,
 +            };
++            // The label client uses verified release credits instead.
++            if segments.first().is_some_and(|entity| entity == "label") {
++                return result;
++            }
 +            match self.get_from(&fallback, &segments, params).await {
 +                Ok(WireOutcome::Missing) => {
 +                    tracing::debug!(
@@ -4603,6 +5174,9 @@ index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e52
 +                Ok(WireOutcome::Found(reply))
 +                    if segments.len() == 1 && empty_fallback_page(&reply) =>
 +                {
++                    if candidate_search {
++                        return Ok(WireOutcome::Degraded);
++                    }
 +                    tracing::debug!(
 +                        "BrainzMash fallback has an empty page; retaining Official failure"
 +                    );
@@ -4640,7 +5214,7 @@ index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e52
              MbSource::Unreadable => {
                  return Err(ProviderError::NotConfigured {
                      provider: SOURCE,
-@@ -927,7 +991,7 @@ impl MusicBrainzView {
+@@ -927,7 +1073,7 @@ impl MusicBrainzView {
          match executor.send(request, self.priority).await {
              Ok(reply) if (300..400).contains(&reply.status()) => {
                  let request_url = format!("{}{request_path}", base_text.trim_end_matches('/'));
@@ -4649,7 +5223,7 @@ index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e52
                  Ok(WireOutcome::Redirect {
                      hop: hop.hop,
                      next_path: hop.next_path,
-@@ -936,12 +1000,6 @@ impl MusicBrainzView {
+@@ -936,12 +1082,6 @@ impl MusicBrainzView {
              }
              Ok(reply) => Ok(WireOutcome::Found(reply)),
              Err(ProviderError::NotFound { .. }) => Ok(WireOutcome::Missing),
@@ -4662,7 +5236,7 @@ index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e52
              Err(error) => Err(error),
          }
      }
-@@ -1172,3 +1230,87 @@ mod tests {
+@@ -1172,3 +1312,94 @@ mod tests {
          }
      }
  }
@@ -4677,6 +5251,7 @@ index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e52
 +        release_count: Option<serde_json::Value>,
 +        #[serde(rename = "release-group-count")]
 +        group_count: Option<serde_json::Value>,
++        labels: Option<Vec<serde::de::IgnoredAny>>,
 +        artists: Option<Vec<serde::de::IgnoredAny>>,
 +        recordings: Option<Vec<serde::de::IgnoredAny>>,
 +        releases: Option<Vec<serde::de::IgnoredAny>>,
@@ -4697,10 +5272,16 @@ index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e52
 +    if counts.iter().any(Option::is_some) {
 +        return false; // An empty final page with a positive total is pagination.
 +    }
-+    [page.artists, page.recordings, page.releases, page.groups]
-+        .iter()
-+        .flatten()
-+        .any(Vec::is_empty)
++    [
++        page.labels,
++        page.artists,
++        page.recordings,
++        page.releases,
++        page.groups,
++    ]
++    .iter()
++    .flatten()
++    .any(Vec::is_empty)
 +}
 +
 +#[cfg(test)]
@@ -4752,10 +5333,10 @@ index 5fb1e405df0e48fa353b12e58aa5a644431f338d..7f4fe03d5d5d1313278ba184ef660e52
 +}
 diff --git a/server/providers/src/musicbrainz/client/labels.rs b/server/providers/src/musicbrainz/client/labels.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b260cea622526eb5878a2ac991a19cde55a6c0ac
+index 0000000000000000000000000000000000000000..5bd0286e419fb7a0bbc53ef4b63843527c50cb4c
 --- /dev/null
 +++ b/server/providers/src/musicbrainz/client/labels.rs
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,191 @@
 +//! Label metadata reads. Search escapes text; browse keeps exact editions.
 +
 +use super::*;
@@ -4769,25 +5350,148 @@ index 0000000000000000000000000000000000000000..b260cea622526eb5878a2ac991a19cde
 +        limit: u32,
 +        offset: u32,
 +    ) -> Result<SearchPage<MbLabel>, ProviderError> {
-+        self.search_text(
-+            text,
-+            |term, words| format!("label:{term}^3 OR alias:{term}^2 OR {words}"),
-+            TextPage {
-+                entity: "label",
-+                array_key: "labels",
-+                limit,
-+                offset,
-+                term: SearchTerm::Typed,
-+                criticality: Criticality::IdentityCritical,
-+            },
-+        )
-+        .await
++        let source = self.source();
++        let result = self
++            .search_text(
++                text,
++                |term, words| format!("label:{term}^3 OR alias:{term}^2 OR {words}"),
++                TextPage {
++                    entity: "label",
++                    array_key: "labels",
++                    limit,
++                    offset,
++                    term: SearchTerm::Typed,
++                    criticality: Criticality::IdentityCritical,
++                },
++            )
++            .await;
++        let Err(error) = &result else { return result };
++        let Some(view) = self.credit_source(&source, error) else {
++            return result;
++        };
++        // One bounded release search, never an inferred absence or total
++        // from the number of releases. Co-labels must match the text too.
++        let term = escape_lucene_phrase(text.trim());
++        let query = format!(r#"label:"{term}""#);
++        let page = view
++            .search_releases_query(&query, MAX_PAGE_LIMIT, Criticality::IdentityCritical)
++            .await?;
++        let mut labels = Vec::new();
++        let mut seen = std::collections::HashSet::new();
++        let wanted = text.trim().to_lowercase();
++        for info in page.items.into_iter().flat_map(|hit| hit.label_info) {
++            if let Some(label) = info.label
++                && is_valid_mbid(&label.id)
++                && let Some(name) = label.name
++                && name.to_lowercase().contains(&wanted)
++                && seen.insert(normalize_mb_id(&label.id))
++            {
++                labels.push(MbLabel {
++                    id: normalize_mb_id(&label.id),
++                    name,
++                    country: None,
++                    disambiguation: None,
++                });
++            }
++        }
++        if labels.is_empty() {
++            return Err(ProviderError::Unavailable {
++                provider: SOURCE,
++                retry_after: error.retry_after(),
++            });
++        }
++        Ok(SearchPage {
++            count: labels.len() as u64,
++            offset: u64::from(offset),
++            items: labels
++                .into_iter()
++                .skip(offset as usize)
++                .take(limit.min(MAX_PAGE_LIMIT) as usize)
++                .collect(),
++        })
++    }
++
++    /// The public mirror serves release credits but denies the label route.
++    /// Keep connection tests, custom mirrors and permanent Official errors isolated.
++    fn credit_source(&self, source: &MbSource, error: &ProviderError) -> Option<Self> {
++        let current = self.source();
++        if current.base_url() != source.base_url()
++            || current.is_brainzmash() != source.is_brainzmash()
++        {
++            return None;
++        }
++        match source {
++            MbSource::BrainzMash {
++                binding_valid: true,
++                ..
++            } if matches!(
++                current,
++                MbSource::BrainzMash {
++                    binding_valid: true,
++                    ..
++                }
++            ) && matches!(error, ProviderError::Forbidden { .. }) =>
++            {
++                Some(self.clone())
++            }
++            MbSource::Official { .. }
++                if matches!(current, MbSource::Official { .. })
++                    && self.allow_brainzmash_fallback
++                    && error.is_retriable() =>
++            {
++                Some(self.client.fixed(
++                    MbSource::BrainzMash {
++                        base_url: self.client.brainzmash_root.clone(),
++                        binding_valid: true,
++                    },
++                    self.priority,
++                ))
++            }
++            _ => None,
++        }
 +    }
 +
 +    /// One label's identity; failures never masquerade as an empty catalogue.
 +    pub async fn lookup_label(&self, mbid: &str) -> Result<Option<Lookup<MbLabel>>, ProviderError> {
-+        self.lookup("label", mbid, &[], Criticality::IdentityCritical)
-+            .await
++        let source = self.source();
++        let result = self
++            .lookup("label", mbid, &[], Criticality::IdentityCritical)
++            .await;
++        let Err(error) = &result else { return result };
++        let Some(view) = self.credit_source(&source, error) else {
++            return result;
++        };
++        let page = view.browse_label_releases(mbid, 5, 0).await;
++        let id = normalize_mb_id(mbid);
++        if let Ok(page) = page {
++            for credit in page
++                .releases
++                .into_iter()
++                .flat_map(|release| release.label_info)
++            {
++                if let Some(label) = credit.label
++                    && label.id.eq_ignore_ascii_case(&id)
++                    && let Some(name) = label.name.filter(|name| !name.trim().is_empty())
++                {
++                    return Ok(Some(Lookup {
++                        entity: MbLabel {
++                            id,
++                            name,
++                            country: None,
++                            disambiguation: None,
++                        },
++                        redirects: Vec::new(),
++                    }));
++                }
++            }
++        }
++        match result {
++            Err(ProviderError::Forbidden { .. }) => Err(ProviderError::Unavailable {
++                provider: SOURCE,
++                retry_after: None,
++            }),
++            other => other,
++        }
 +    }
 +
 +    /// One bounded page of editions issued by this label, including co-labels.
@@ -4889,10 +5593,10 @@ index 206ceb630845fd11e9bfb9409240d68832004307..0266bfd03fadaaec9ea5cc55eefac69e
  /// Allow only the MusicBrainz WS/2 entity paths this application uses:
 diff --git a/server/providers/src/musicbrainz_fallback_tests.rs b/server/providers/src/musicbrainz_fallback_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..608e8222870b55119efed78163a559c8f3357bdc
+index 0000000000000000000000000000000000000000..8b3bd716f33ba159b965d7f0dc3ce3e9cb300477
 --- /dev/null
 +++ b/server/providers/src/musicbrainz_fallback_tests.rs
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,293 @@
 +//! Official outages may use the mirror; mirror lag must never prove absence.
 +use crate::musicbrainz::{Criticality, MbSource, MusicBrainzView};
 +use crate::test_support::{Scripted, ScriptedWire};
@@ -5083,6 +5787,109 @@ index 0000000000000000000000000000000000000000..608e8222870b55119efed78163a559c8
 +        assert_eq!(page.items.len(), hits);
 +    }
 +}
++
++#[tokio::test(start_paused = true)]
++async fn fallback_empty_candidates_are_provisional_and_respect_official_cooldown() {
++    let wire = Arc::new(ScriptedWire::new());
++    let official = format!("{}/release", crate::musicbrainz::MB_API_BASE);
++    let mirror = format!("{}/release", crate::musicbrainz::BRAINZMASH_API_BASE);
++    wire.answer(&official, 429, &[("retry-after", "60")], "{}");
++    wire.answer(&mirror, 200, &[], r#"{"count":0,"releases":[]}"#);
++    wire.answer(
++        &mirror,
++        200,
++        &[],
++        format!(r#"{{"count":1,"releases":[{{"id":"{ID}"}}]}}"#),
++    );
++    let (view, _dir) = live(wire.clone());
++    assert!(
++        view.release_candidates("exact", 25)
++            .await
++            .unwrap()
++            .is_none()
++    );
++    let hits = view.release_candidates("fuzzy", 25).await.unwrap().unwrap();
++    assert_eq!(hits.items[0].id, ID);
++    assert_eq!(
++        wire.sent()
++            .iter()
++            .filter(|r| r.url.as_str().starts_with(&official))
++            .count(),
++        1
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn fallback_label_uses_exact_credit_even_when_a_co_label_is_first() {
++    for same in [false, true] {
++        let wire = Arc::new(ScriptedWire::new());
++        let mirror = crate::musicbrainz::BRAINZMASH_API_BASE;
++        let direct = Providers::unpaced_at(
++            wire.clone(),
++            ProviderEndpoints {
++                brainzmash: mirror.to_owned(),
++                ..ProviderEndpoints::closed()
++            },
++        )
++        .musicbrainz
++        .fixed(
++            MbSource::BrainzMash {
++                base_url: mirror.to_owned(),
++                binding_valid: true,
++            },
++            RequestPriority::UserInitiated,
++        );
++        wire.answer(&format!("{mirror}/label/{ID}"), 403, &[], "{}");
++        let credit = if same {
++            ID
++        } else {
++            "05029101-be44-4380-83d7-fb4a022c168a"
++        };
++        let body = serde_json::json!({"release-count":1,"releases":[{"id":ID,"label-info":[
++            {"label":{"id":"05029101-be44-4380-83d7-fb4a022c168b","name":"Other"}},
++            {"label":{"id":credit,"name":"Central Processing Unit"}}
++        ]}]});
++        wire.answer(&format!("{mirror}/release"), 200, &[], body.to_string());
++        let answer = direct.lookup_label(ID).await;
++        if same {
++            assert_eq!(
++                answer.unwrap().unwrap().entity.name,
++                "Central Processing Unit"
++            );
++        } else {
++            assert!(answer.unwrap_err().is_retriable());
++        }
++    }
++}
++
++#[tokio::test(start_paused = true)]
++async fn fallback_label_search_keeps_only_matching_unique_label_credits() {
++    let wire = Arc::new(ScriptedWire::new());
++    wire.answer(
++        &format!("{}/label", crate::musicbrainz::MB_API_BASE),
++        429,
++        &[],
++        "{}",
++    );
++    let body = serde_json::json!({"count":1,"releases":[{"id":ID,"label-info":[
++        {"label":{"id":ID,"name":"Central Processing Unit"}},
++        {"label":{"id":ID,"name":"Central Processing Unit"}},
++        {"label":{"id":"05029101-be44-4380-83d7-fb4a022c168b","name":"Other"}}
++    ]}]});
++    wire.answer(
++        &format!("{}/release", crate::musicbrainz::BRAINZMASH_API_BASE),
++        200,
++        &[],
++        body.to_string(),
++    );
++    let (view, _dir) = live(wire);
++    let page = view
++        .search_labels_text("Central Processing Unit", 10, 0)
++        .await
++        .unwrap();
++    assert_eq!(page.items.len(), 1);
++    assert_eq!(page.items[0].id, ID);
++}
 diff --git a/server/providers/src/test_support.rs b/server/providers/src/test_support.rs
 index c5aeeb827156e7d2e365e0ba9c7c6a281b100cc0..0ee452d480348f78115486d0c56707fea6865699 100644
 --- a/server/providers/src/test_support.rs
@@ -5122,6 +5929,66 @@ index 0a1e8a3c70d82f60846ece7a9f59fad1d186bdf2..5201adc45edeca2496ebf19190ca934e
      plain UserPreferences at "/api/v3/settings/preferences", read admin, write admin {
          get get_preferences: "Read the release-type filters."
              => "Release-type filters";
+diff --git a/server/tests/acquire/acquire_drop_import.rs b/server/tests/acquire/acquire_drop_import.rs
+index 11a748c3a158ac65d8427b40e634d9073bf09b7c..9d0446d4af49dc5805988f8866a2339aae7c7395 100644
+--- a/server/tests/acquire/acquire_drop_import.rs
++++ b/server/tests/acquire/acquire_drop_import.rs
+@@ -1644,21 +1644,21 @@ impl ReleaseSource for DownReleases {
+         _title: &'a str,
+         _artist: &'a str,
+     ) -> BoxFuture<'a, Result<Vec<ReleaseHit>, SourceError>> {
+-        Box::pin(async { Err(SourceError("simulated outage".to_owned())) })
++        Box::pin(async { Err(SourceError::Failure("simulated outage".to_owned())) })
+     }
+ 
+     fn release<'a>(
+         &'a self,
+         _mbid: &'a str,
+     ) -> BoxFuture<'a, Result<Option<Release>, SourceError>> {
+-        Box::pin(async { Err(SourceError("simulated outage".to_owned())) })
++        Box::pin(async { Err(SourceError::Failure("simulated outage".to_owned())) })
+     }
+ 
+     fn canonical_recording<'a>(
+         &'a self,
+         _mbid: &'a str,
+     ) -> BoxFuture<'a, Result<Option<String>, SourceError>> {
+-        Box::pin(async { Err(SourceError("simulated outage".to_owned())) })
++        Box::pin(async { Err(SourceError::Failure("simulated outage".to_owned())) })
+     }
+ }
+ 
+diff --git a/server/tests/acquire/acquire_landing.rs b/server/tests/acquire/acquire_landing.rs
+index fcc19466942b70bbe3000b485ffb586fb799168b..153d9d2dc1c99d56dc63f7193e11fc8c0394eb4e 100644
+--- a/server/tests/acquire/acquire_landing.rs
++++ b/server/tests/acquire/acquire_landing.rs
+@@ -902,7 +902,7 @@ impl ReleaseSource for Merged {
+         mbid: &'a str,
+     ) -> BoxFuture<'a, Result<Option<String>, SourceError>> {
+         let answer = if !is_valid_mbid(mbid) {
+-            Err(SourceError("not a MusicBrainz id".to_owned()))
++            Err(SourceError::Failure("not a MusicBrainz id".to_owned()))
+         } else if mbid == self.retired {
+             Ok(Some(self.kept.clone()))
+         } else {
+@@ -11326,7 +11326,7 @@ impl ReleaseSource for CountingMerged {
+     ) -> BoxFuture<'a, Result<Option<String>, SourceError>> {
+         self.lookups.lock().expect("lookups").push(mbid.to_owned());
+         let answer = if !is_valid_mbid(mbid) {
+-            Err(SourceError("not a MusicBrainz id".to_owned()))
++            Err(SourceError::Failure("not a MusicBrainz id".to_owned()))
+         } else if let Some(kept) = self.merges.get(mbid) {
+             Ok(Some(kept.clone()))
+         } else {
+@@ -15310,7 +15310,7 @@ async fn partial_album_song_lands_without_wrong_track_when_library_edition_lacks
+             let found = self.releases.iter().find(|r| r.answers_to(mbid)).cloned();
+             Box::pin(async move {
+                 if fail {
+-                    Err(SourceError("simulated outage".to_owned()))
++                    Err(SourceError::Failure("simulated outage".to_owned()))
+                 } else {
+                     Ok(found)
+                 }
 diff --git a/server/tests/catalog/reads_catalog.rs b/server/tests/catalog/reads_catalog.rs
 index d601391cdd54453aa34a1f878860757cf421616d..549650f23b21545265e0b13b65ce2cf209cd0d6f 100644
 --- a/server/tests/catalog/reads_catalog.rs

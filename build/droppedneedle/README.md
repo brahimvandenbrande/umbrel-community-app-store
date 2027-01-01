@@ -27,8 +27,8 @@ and checks its health. A parallel Linux job tests label browsing, aliases,
 player metadata, genres, WAV naming, locked artist credits and MusicBrainz
 outage fallback.
 
-The package targets ARM64. The server reports `v3.6.1+needle.labels.1` and
-the corresponding image and Umbrel version use `3.6.1-labels.1`.
+The package targets ARM64. The server reports `v3.6.1+needle.labels.2` and
+the corresponding image and Umbrel version use `3.6.1-labels.2`.
 
 ## Upgrade from 3.5.0
 
@@ -108,16 +108,23 @@ unchanged files through the production application.
 
 ## MusicBrainz outage fallback
 
-This build keeps Official selected and tries it first on every read.
+When Official is selected, reads respect its active cooldown and use BrainzMash during that wait.
 Connection failures, timeouts, rate limits and server errors can use the pinned
 BrainzMash endpoint for that read. Each source retains its own existing pacing,
 retry, cooldown and health reporting. No credentials or settings are transferred.
 Custom mirrors, BrainzMash selection and connection probes retain their exact
 source. Successful answers and permanent errors never trigger fallback.
 
-A missing release or empty search/browse on BrainzMash after an Official outage
-retains the original
-retryable failure: mirror lag cannot establish that a new release is absent.
+A missing release or empty page on BrainzMash during an Official outage
+cannot establish absence. Album recall can try later search tiers after an
+empty candidate page without caching a miss. Incomplete searches without
+strong supporting evidence wait for retry.
+
+When BrainzMash refuses direct label requests, the client can verify the
+exact label ID from release credits. Label search can also show matching
+credits from one bounded release search, with limited alias coverage.
+These recovery reads add at most one mirror call per affected label request.
+Candidate recall keeps the existing tier limits and adds no Official calls.
 The mirror may still return older metadata until it synchronizes. Cover Art
 Archive uploads and cover fetching are separate and unchanged.
 
