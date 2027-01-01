@@ -3512,6 +3512,19 @@ index 0000000000000000000000000000000000000000..73f6e39f1c176310421cf39088aec222
 +        }
 +    }
 +}
+diff --git a/server/library/src/edition/service.rs b/server/library/src/edition/service.rs
+index b6957faa2cb3e1b2908e7b7ed93387f4875d64f3..37e9ca3d3e4106ac7f02b444551d6d2b3ed9e879 100644
+--- a/server/library/src/edition/service.rs
++++ b/server/library/src/edition/service.rs
+@@ -740,7 +740,7 @@ impl Operations {
+                 RequestPriority::UserInitiated,
+             )
+             .await
+-            .map_err(|error| OperationError::Unavailable(error.0))?;
++            .map_err(|error| OperationError::Unavailable(error.to_string()))?;
+         Ok(ReleaseSearch {
+             title_query,
+             artist_query,
 diff --git a/server/library/src/identify/providers/mod.rs b/server/library/src/identify/providers/mod.rs
 index 21b5375026a88cf6692749df5d8f7c5f8bc50749..0a2cf808861edb46394271e0232b3fab1a59acc0 100644
 --- a/server/library/src/identify/providers/mod.rs
