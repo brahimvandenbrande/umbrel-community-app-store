@@ -61,6 +61,11 @@ before installing. A downgrade requires restoring these together.
 7. Check label browsing, album details and playback after updating. A rollback
    across upstream database changes may require restoring the matching backup.
 
+To package an exact rehearsed binary after a frontend or container build
+failed, set the workflow's `reuse_run` input to the original run ID. It
+compares the release sources, downloads the ARM64 artifact and regenerates
+the API contract from it. Both health and regression checks run again.
+
 For a local ARM64 build, follow the workflow to stage the patched binary,
 generated contracts, frontend build and notices alongside the Dockerfile.
 Pass `UPSTREAM_IMAGE`, `COMMIT_TAG` and `VCS_REF` from the pinned release
